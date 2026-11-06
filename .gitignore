@@ -2,3 +2,16 @@
 .env*
 !crates/suki-backend/.env.example
 /crates/suki-mobile/.gradle/
+.dioxus/
+
+# IDE and Editor files
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+
+# Agent skills & tooling
+.agents/
+.taste-skill/
+skills-lock.json

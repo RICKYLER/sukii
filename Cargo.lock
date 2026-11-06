@@ -5989,6 +5989,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "suki-landing"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower-http 0.7.1",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "suki-mobile"
 version = "0.1.0"
 dependencies = [
