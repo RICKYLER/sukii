@@ -13,7 +13,9 @@ pub fn cost(price: i64, quantity: i64) -> Option<i64> {
 
 /// Calculate a delivery fee without allowing negative inputs or integer overflow.
 pub fn delivery_fee(base: i64, per_km: i64, meters: i64) -> Option<i64> {
-    if base < 0 || per_km < 0 || meters < 0 { return None; }
+    if base < 0 || per_km < 0 || meters < 0 {
+        return None;
+    }
     let distance_charge = per_km.checked_mul(meters)?.checked_add(500)? / 1000;
     base.checked_add(distance_charge)
 }
