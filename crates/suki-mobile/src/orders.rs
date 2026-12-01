@@ -768,7 +768,9 @@ fn CourierReport(path: String) -> Element {
                         let body = match serde_json::to_string(&position) {
                             Ok(body) => body,
                             Err(_) => {
-                                status.set("Could not encode location update. Tracking stopped.".into());
+                                status.set(
+                                    "Could not encode location update. Tracking stopped.".into(),
+                                );
                                 sharing.set(false);
                                 break;
                             }
