@@ -76,10 +76,9 @@ pub fn Basket() -> Element {
     });
     let weight_grams = milligrams.and_then(grams_rounded_up);
     let single_vendor = vendors.len() == 1;
-    let valid_weight = weight_grams
-        .is_some_and(|grams| (1..=MAX_CART_WEIGHT_GRAMS).contains(&grams));
-    let quoted = weight_grams
-        .and_then(|grams| (quote)().filter(|q| q.weight_grams == Some(grams)));
+    let valid_weight =
+        weight_grams.is_some_and(|grams| (1..=MAX_CART_WEIGHT_GRAMS).contains(&grams));
+    let quoted = weight_grams.and_then(|grams| (quote)().filter(|q| q.weight_grams == Some(grams)));
     let can_checkout = minimum_met
         && !has_changes
         && single_vendor
