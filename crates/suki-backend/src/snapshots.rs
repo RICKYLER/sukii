@@ -107,7 +107,12 @@ pub(crate) async fn store(
     let signature = s
         .integrity_key
         .sign(SNAPSHOT_AUTH, &snapshot_hash)
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Snapshot signing unavailable".into()))?;
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Snapshot signing unavailable".into(),
+            )
+        })?;
     sqlx::query(
         "INSERT INTO order_snapshots(order_id,payload_encrypted,snapshot_hash,signature) VALUES(?,?,?,?)",
     )
