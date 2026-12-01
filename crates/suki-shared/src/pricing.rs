@@ -11,9 +11,11 @@ pub fn cost(price: i64, quantity: i64) -> Option<i64> {
     Some((price * quantity + 500) / 1000)
 }
 
-/// Arguments are bounded by the server's validated settings and verified road distance.
-pub fn delivery_fee(base: i64, per_km: i64, meters: i64) -> i64 {
-    base + (per_km * meters + 500) / 1000
+/// Calculate a delivery fee without allowing negative inputs or integer overflow.
+pub fn delivery_fee(base: i64, per_km: i64, meters: i64) -> Option<i64> {
+    if base < 0 || per_km < 0 || meters < 0 { return None; }
+    let distance_charge = per_km.checked_mul(meters)?.checked_add(500)? / 1000;
+    base.checked_add(distance_charge)
 }
 
 pub fn permits_goods_subtotal(goods: i64, minimum: i64) -> bool {
@@ -41,6 +43,16 @@ mod tests {
         assert_eq!(cost(1, 500), Some(1));
         assert_eq!(cost(100, i64::MAX), None);
         assert_eq!(peso(i64::MIN), "-₱92233720368547758.08");
+    }
+
+    #[test]
+    fn delivery_fee_rejects_negative_inputs_and_overflow() {
+        assert_eq!(delivery_fee(6000, 350, 5000), Some(7750));
+        assert_eq!(delivery_fee(-1, 350, 5000), None);
+        assert_eq!(delivery_fee(6000, -1, 5000), None);
+        assert_eq!(delivery_fee(6000, 350, -1), None);
+        assert_eq!(delivery_fee(0, i64::MAX, i64::MAX), None);
+        assert_eq!(delivery_fee(i64::MAX, 0, 0), Some(i64::MAX));
     }
 
     #[test]
