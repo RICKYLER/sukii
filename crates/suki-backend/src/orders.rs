@@ -347,7 +347,7 @@ pub async fn create(
             ));
         }
         let milligrams = lines.iter().map(|line| line.line_weight_milligrams).sum();
-        if grams_rounded_up(milligrams) != quoted_grams {
+        if grams_rounded_up(milligrams) != Some(quoted_grams) {
             return Err(ApiError::conflict(
                 "Basket weight changed; request a new delivery quote",
             ));
