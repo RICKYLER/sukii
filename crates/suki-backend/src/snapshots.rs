@@ -104,7 +104,10 @@ pub(crate) async fn store(
 ) -> Result<OrderSnapshot> {
     let json = serde_json::to_vec(&payload).map_err(|_| invalid())?;
     let snapshot_hash = hash_snapshot(&json);
-    let signature = s.integrity_key.sign(SNAPSHOT_AUTH, &snapshot_hash);
+    let signature = s
+        .integrity_key
+        .sign(SNAPSHOT_AUTH, &snapshot_hash)
+        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Snapshot signing unavailable".into()))?;
     sqlx::query(
         "INSERT INTO order_snapshots(order_id,payload_encrypted,snapshot_hash,signature) VALUES(?,?,?,?)",
     )
