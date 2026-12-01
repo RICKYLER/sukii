@@ -91,7 +91,9 @@ impl IntegrityKey {
     pub fn verify(&self, domain: &str, hash: &str, tag: &str) -> bool {
         let mut decoded = [0; 32];
         hex::decode_to_slice(tag, &mut decoded).is_ok()
-            && self.mac(domain, hash).is_ok_and(|mac| mac.verify_slice(&decoded).is_ok())
+            && self
+                .mac(domain, hash)
+                .is_ok_and(|mac| mac.verify_slice(&decoded).is_ok())
     }
 }
 
