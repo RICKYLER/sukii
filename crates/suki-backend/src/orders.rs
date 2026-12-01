@@ -350,7 +350,9 @@ pub async fn create(
         }
         let milligrams = lines
             .iter()
-            .try_fold(0_i64, |total, line| total.checked_add(line.line_weight_milligrams))
+            .try_fold(0_i64, |total, line| {
+                total.checked_add(line.line_weight_milligrams)
+            })
             .ok_or(ApiError::bad("Basket weight exceeds the supported limit"))?;
         if grams_rounded_up(milligrams) != Some(quoted_grams) {
             return Err(ApiError::conflict(
