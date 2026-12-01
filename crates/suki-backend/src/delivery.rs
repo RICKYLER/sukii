@@ -111,7 +111,8 @@ async fn quote_inner(
             DISTANCE_RATE_CENTAVOS,
         ),
         None => (
-            fee(settings.base_fee_centavos, settings.per_km_centavos, meters),
+            fee(settings.base_fee_centavos, settings.per_km_centavos, meters)
+                .ok_or(ApiError::bad("Invalid delivery fee inputs"))?,
             settings.base_fee_centavos,
             settings.per_km_centavos,
         ),
@@ -138,8 +139,8 @@ mod tests {
     use super::*;
     #[test]
     fn round_final_delivery_fee() {
-        assert_eq!(fee(6000, 350, 5000), 7750);
-        assert_eq!(fee(6000, 350, 1234), 6432);
-        assert_eq!(fee(6000, 350, 10), 6004);
+        assert_eq!(fee(6000, 350, 5000), Some(7750));
+        assert_eq!(fee(6000, 350, 1234), Some(6432));
+        assert_eq!(fee(6000, 350, 10), Some(6004));
     }
 }

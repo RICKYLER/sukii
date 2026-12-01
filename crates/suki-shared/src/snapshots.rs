@@ -40,13 +40,15 @@ pub struct SnapshotDelivery {
 }
 
 impl SnapshotDelivery {
-    pub fn distance_charge_centavos(&self) -> i64 {
-        (self.distance_millicentavos + 500) / 1000
+    pub fn distance_charge_centavos(&self) -> Option<i64> {
+        self.distance_millicentavos.checked_add(500).map(|value| value / 1000)
     }
 
-    pub fn weight_charge_centavos(&self) -> i64 {
-        (self.distance_millicentavos + self.weight_millicentavos + 500) / 1000
-            - self.distance_charge_centavos()
+    pub fn weight_charge_centavos(&self) -> Option<i64> {
+        let combined = self.distance_millicentavos
+            .checked_add(self.weight_millicentavos)?
+            .checked_add(500)? / 1000;
+        combined.checked_sub(self.distance_charge_centavos()?)
     }
 }
 
@@ -57,6 +59,9 @@ pub fn delivery_breakdown(
     base: i64,
     per_km: i64,
 ) -> Option<SnapshotDelivery> {
+    if meters <= 0 || base < 0 || per_km < 0 {
+        return None;
+    }
     if weight.is_some()
         && (base != MINIMUM_FEE_CENTAVOS || per_km != crate::delivery::DISTANCE_RATE_CENTAVOS)
     {
@@ -126,6 +131,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn delivery_breakdown_rejects_negative_values_and_overflow() {
+        assert!(delivery_breakdown("q".into(), -1, None, 8500, 700).is_none());
+        assert!(delivery_breakdown("q".into(), 1, None, -1, 700).is_none());
+        assert!(delivery_breakdown("q".into(), 1, None, 8500, -1).is_none());
+        assert!(delivery_breakdown("q".into(), i64::MAX, None, 8500, i64::MAX).is_none());
+    }
+
+    #[test]
     fn snapshot_binds_every_serialized_field() {
         let payload = SnapshotPayload {
             order_id: "order".into(),
@@ -161,9 +174,11 @@ mod tests {
         assert!(snapshot.valid_digest_for("order"));
         assert!(!snapshot.valid_digest_for("other"));
         assert_eq!(payload.delivery.floor_top_up_centavos, 5400);
+        assert_eq!(payload.delivery.distance_charge_centavos(), Some(2100));
+        assert_eq!(payload.delivery.weight_charge_centavos(), Some(1000));
         assert_eq!(
-            payload.delivery.distance_charge_centavos()
-                + payload.delivery.weight_charge_centavos()
+            payload.delivery.distance_charge_centavos().unwrap()
+                + payload.delivery.weight_charge_centavos().unwrap()
                 + payload.delivery.floor_top_up_centavos,
             8500
         );
