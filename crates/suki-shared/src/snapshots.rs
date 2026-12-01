@@ -41,10 +41,16 @@ pub struct SnapshotDelivery {
 
 impl SnapshotDelivery {
     pub fn distance_charge_centavos(&self) -> Option<i64> {
+        if self.distance_millicentavos < 0 {
+            return None;
+        }
         self.distance_millicentavos.checked_add(500).map(|value| value / 1000)
     }
 
     pub fn weight_charge_centavos(&self) -> Option<i64> {
+        if self.distance_millicentavos < 0 || self.weight_millicentavos < 0 {
+            return None;
+        }
         let combined = self.distance_millicentavos
             .checked_add(self.weight_millicentavos)?
             .checked_add(500)? / 1000;
@@ -129,6 +135,18 @@ impl OrderSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_charge_helpers_reject_negative_values_and_overflow() {
+        let mut delivery = delivery_breakdown("q".into(), 1, None, 8500, 700).unwrap();
+        delivery.distance_millicentavos = -1;
+        assert_eq!(delivery.distance_charge_centavos(), None);
+        assert_eq!(delivery.weight_charge_centavos(), None);
+
+        delivery.distance_millicentavos = i64::MAX;
+        delivery.weight_millicentavos = i64::MAX;
+        assert_eq!(delivery.weight_charge_centavos(), None);
+    }
 
     #[test]
     fn delivery_breakdown_rejects_negative_values_and_overflow() {

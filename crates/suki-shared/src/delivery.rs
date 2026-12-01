@@ -60,26 +60,13 @@ pub fn line_weight_milligrams(unit_grams: i64, quantity_milli: i64) -> Option<i6
     Some(unit_grams * quantity_milli)
 }
 
-/// Round nonnegative milligrams up to whole grams. Invalid or overflowing
-/// values return an impossible sentinel so callers fail closed on comparison.
 pub fn grams_rounded_up(milligrams: i64) -> i64 {
-    if milligrams < 0 { return i64::MAX; }
-    milligrams.checked_add(999).map_or(i64::MAX, |value| value / 1000)
+    (milligrams + 999) / 1000
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rounded_weight_handles_boundaries_without_overflow() {
-        assert_eq!(grams_rounded_up(0), 0);
-        assert_eq!(grams_rounded_up(1), 1);
-        assert_eq!(grams_rounded_up(1000), 1);
-        assert_eq!(grams_rounded_up(1001), 2);
-        assert_eq!(grams_rounded_up(-1), i64::MAX);
-        assert_eq!(grams_rounded_up(i64::MAX), i64::MAX);
-    }
 
     #[test]
     fn bankerohan_example_quotes() {

@@ -22,7 +22,7 @@ pub struct SessionAccount {
     pub approved_at: Option<i64>,
 }
 
-#[derive(Clone, PartialEq, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registration {
     pub name: String,
@@ -33,7 +33,7 @@ pub struct Registration {
     pub shop_name: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Deserialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Login {
     pub email: String,

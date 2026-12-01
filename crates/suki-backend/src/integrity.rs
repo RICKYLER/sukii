@@ -73,9 +73,7 @@ pub async fn commit(mut tx: Tx<'_>, key: &IntegrityKey, order: &str, actor: &str
     .fetch_all(&mut *tx)
     .await?;
     for entry in staged {
-        let tag = key
-            .sign(TRANSACTION_AUTH, &entry.hash(order, actor, &previous))
-            .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Integrity signing unavailable".into()))?;
+        let tag = key.sign(TRANSACTION_AUTH, &entry.hash(order, actor, &previous));
         sqlx::query("UPDATE order_integrity SET actor_id=?, tag=? WHERE id=?")
             .bind(actor)
             .bind(&tag)
