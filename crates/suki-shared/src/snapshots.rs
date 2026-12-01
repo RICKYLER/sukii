@@ -44,16 +44,20 @@ impl SnapshotDelivery {
         if self.distance_millicentavos < 0 {
             return None;
         }
-        self.distance_millicentavos.checked_add(500).map(|value| value / 1000)
+        self.distance_millicentavos
+            .checked_add(500)
+            .map(|value| value / 1000)
     }
 
     pub fn weight_charge_centavos(&self) -> Option<i64> {
         if self.distance_millicentavos < 0 || self.weight_millicentavos < 0 {
             return None;
         }
-        let combined = self.distance_millicentavos
+        let combined = self
+            .distance_millicentavos
             .checked_add(self.weight_millicentavos)?
-            .checked_add(500)? / 1000;
+            .checked_add(500)?
+            / 1000;
         combined.checked_sub(self.distance_charge_centavos()?)
     }
 }
