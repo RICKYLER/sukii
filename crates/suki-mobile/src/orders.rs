@@ -523,9 +523,11 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>) -> Element 
 
 #[component]
 fn CheckoutReceipt(snapshot: OrderSnapshot, order_id: String, payment_status: String) -> Element {
-    let valid = snapshot.valid_digest_for(&order_id);
     let receipt = &snapshot.payload;
     let delivery = &receipt.delivery;
+    let delivery_math_valid = delivery.distance_charge_centavos().is_some()
+        && (delivery.weight_grams.is_none() || delivery.weight_charge_centavos().is_some());
+    let valid = snapshot.valid_digest_for(&order_id) && delivery_math_valid;
     rsx! {
         section { class: "panel",
             h2 { "Checkout receipt" }
@@ -542,9 +544,13 @@ fn CheckoutReceipt(snapshot: OrderSnapshot, order_id: String, payment_status: St
                     small { "{item.unit_weight_grams} g per {item.unit}" }
                 }
                 div { class: "line", span { "Goods at checkout" } strong { "{peso(receipt.goods_subtotal_centavos)}" } }
-                div { class: "line", span { "Road distance ({delivery.distance_meters} m)" } strong { "{peso(delivery.distance_charge_centavos())}" } }
+                if let Some(distance_charge) = delivery.distance_charge_centavos() {
+                    div { class: "line", span { "Road distance ({delivery.distance_meters} m)" } strong { "{peso(distance_charge)}" } }
+                }
                 if let Some(weight) = delivery.weight_grams {
-                    div { class: "line", span { "Weight charge ({weight} g)" } strong { "{peso(delivery.weight_charge_centavos())}" } }
+                    if let Some(weight_charge) = delivery.weight_charge_centavos() {
+                        div { class: "line", span { "Weight charge ({weight} g)" } strong { "{peso(weight_charge)}" } }
+                    }
                     if let Some(floor) = delivery.floor_centavos {
                         div { class: "line", span { "Bankerohan minimum ({peso(floor)}) top-up" } strong { "{peso(delivery.floor_top_up_centavos)}" } }
                     }
@@ -759,7 +765,14 @@ fn CourierReport(path: String) -> Element {
             loop {
                 match source.position().await {
                     Ok(position) => {
-                        let body = serde_json::to_string(&position).expect("serializable position");
+                        let body = match serde_json::to_string(&position) {
+                            Ok(body) => body,
+                            Err(_) => {
+                                status.set("Could not encode location update. Tracking stopped.".into());
+                                sharing.set(false);
+                                break;
+                            }
+                        };
                         if sender.unbounded_send(body).is_err() {
                             status.set("Tracking disconnected. Please share again.".into());
                             sharing.set(false);
