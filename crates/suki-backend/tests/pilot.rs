@@ -1720,6 +1720,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     storage_task.abort();
     task.abort();
     db.close().await;
+    Ok(())
 }
 
 async fn marketplace_workflow(
@@ -2648,5 +2649,4 @@ async fn marketplace_workflow(
     if state.media_dir.exists() {
         tokio::fs::remove_dir_all(&state.media_dir).await.unwrap();
     }
-    Ok(())
 }
