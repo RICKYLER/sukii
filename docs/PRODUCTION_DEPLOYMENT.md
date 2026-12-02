@@ -613,6 +613,7 @@ sudo tee /etc/suki/.mariadb-backup.cnf > /dev/null << 'EOF'
 user=suki-backup
 password=REPLACE_WITH_A_UNIQUE_BACKUP_ACCOUNT_PASSWORD
 host=127.0.0.1
+EOF
 ```
 
 ```bash
