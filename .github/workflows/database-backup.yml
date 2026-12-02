@@ -1,0 +1,103 @@
+name: Database backup security
+
+on:
+  pull_request:
+    paths:
+      - "crates/suki-backend/scripts/**"
+      - ".github/workflows/database-backup.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/suki-backend/scripts/**"
+      - ".github/workflows/database-backup.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  encrypted-backup-restore:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: root-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install age and MariaDB client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes age mariadb-client
+
+      - name: Wait for MariaDB
+        env:
+          MYSQL_PWD: root-test-password
+        run: |
+          for attempt in $(seq 1 30); do
+            if mariadb --host=127.0.0.1 --user=root --execute='SELECT 1' >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "MariaDB did not become ready" >&2
+          exit 1
+
+      - name: Exercise real age encryption and MariaDB 11.8 restore
+        env:
+          MYSQL_PWD: root-test-password
+        run: |
+          set -euo pipefail
+          mariadb --host=127.0.0.1 --user=root <<'SQL'
+          CREATE DATABASE suki CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+          CREATE USER 'suki_backup'@'%' IDENTIFIED BY 'backup-test-password';
+          GRANT SELECT, SHOW VIEW, TRIGGER, EVENT ON suki.* TO 'suki_backup'@'%';
+          CREATE TABLE suki.backup_probe (
+            id BIGINT PRIMARY KEY,
+            value_text VARCHAR(100) NOT NULL
+          ) ENGINE=InnoDB;
+          INSERT INTO suki.backup_probe VALUES (1, 'age-round-trip-ok');
+          SQL
+
+          temp_dir="$(mktemp -d)"
+          trap 'rm -rf "$temp_dir"' EXIT
+          chmod 700 "$temp_dir"
+          cat > "$temp_dir/backup.cnf" <<'CNF'
+          [client]
+          user=suki_backup
+          password=backup-test-password
+          host=127.0.0.1
+          CNF
+          chmod 600 "$temp_dir/backup.cnf"
+
+          age-keygen -o "$temp_dir/identity.txt"
+          recipient="$(age-keygen -y "$temp_dir/identity.txt")"
+          export MYSQL_CNF="$temp_dir/backup.cnf"
+          export DATABASE_NAME=suki
+          export AGE_RECIPIENT="$recipient"
+          crates/suki-backend/scripts/backup.sh "$temp_dir/suki.sql.gz.age"
+
+          mariadb --host=127.0.0.1 --user=root --execute='CREATE DATABASE suki_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          cat > "$temp_dir/restore.cnf" <<'CNF'
+          [client]
+          user=root
+          password=root-test-password
+          host=127.0.0.1
+          CNF
+          chmod 600 "$temp_dir/restore.cnf"
+          export MYSQL_CNF="$temp_dir/restore.cnf"
+          export RESTORE_DATABASE=suki_restore
+          export AGE_IDENTITY="$temp_dir/identity.txt"
+          crates/suki-backend/scripts/restore-test.sh "$temp_dir/suki.sql.gz.age"
+
+          restored="$(mariadb --defaults-extra-file="$temp_dir/restore.cnf" --batch --skip-column-names suki_restore -e 'SELECT value_text FROM backup_probe WHERE id=1')"
+          test "$restored" = "age-round-trip-ok"
+          echo "Encrypted backup and MariaDB 11.8 restore round-trip passed."
