@@ -343,6 +343,8 @@ pub fn router(s: App) -> Router {
                 .layer(DefaultBodyLimit::max(
                     (suki_shared::catalog::MAX_PHOTO_BYTES * 3) + 32 * 1024,
                 ))
+                .layer(middleware::from_fn_with_state(s.clone(), limits::enforce))
+                .layer(middleware::from_fn_with_state(s.clone(), safety)),
         )
         .route("/images/vendor/{name}", get(media::photo))
         .with_state(s)
