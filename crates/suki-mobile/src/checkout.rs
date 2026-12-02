@@ -312,9 +312,9 @@ fn BasketRow(line: BasketLine, editable: bool) -> Element {
 }
 
 fn quantity(state: &mut State, id: i64, delta: i64) {
-    if let Some(item) = state.basket.write().iter_mut().find(|v| v.product_id == id) {
-        if let Some(next) = item.quantity_milli.checked_add(delta) {
-            item.quantity_milli = next.clamp(1000, MAX_QUANTITY_MILLI);
-        }
+    if let Some(item) = state.basket.write().iter_mut().find(|v| v.product_id == id)
+        && let Some(next) = item.quantity_milli.checked_add(delta)
+    {
+        item.quantity_milli = next.clamp(1000, MAX_QUANTITY_MILLI);
     }
 }
