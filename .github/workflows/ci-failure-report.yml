@@ -1,0 +1,36 @@
+name: CI failure diagnostics
+
+on:
+  workflow_run:
+    workflows:
+      - Rust workspace
+      - Security scanning
+      - Android APK artifact
+      - Backend container release
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  report:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish failure summary
+        env:
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          {
+            echo "## Suki CI failure"
+            echo
+            printf -- "- Workflow: \`%s\`\n" "$RUN_NAME"
+            printf -- "- Commit: \`%s\`\n" "$HEAD_SHA"
+            printf '%s\n' "- Run: $RUN_URL"
+            echo
+            echo "No source changes or deployment were attempted automatically."
+            echo "Inspect the failed job logs, fix the root cause on a pull-request branch, and rerun the failed jobs."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -12,6 +12,7 @@ RUN cargo build --release --locked -p suki-backend
 FROM debian:bookworm-slim
 
 RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
         ca-certificates \
         libssl3 && \
@@ -20,6 +21,8 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY --from=builder /app/target/release/suki-api /app/suki-api
+
+USER 65532:65532
 
 EXPOSE 8080
 
