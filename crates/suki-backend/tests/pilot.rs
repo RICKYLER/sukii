@@ -324,7 +324,7 @@ async fn seed_legacy(
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL pointing at a dedicated MariaDB database"]
-async fn full_order_and_authorization() {
+async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL required");
     let db = sqlx::MySqlPool::connect(&url).await.unwrap();
     let name: String = sqlx::query_scalar("SELECT DATABASE()")
@@ -341,7 +341,7 @@ async fn full_order_and_authorization() {
         None
     } else {
         migrator.run_to(7, &db).await.unwrap();
-        Some(seed_legacy(&db, &signing).await.unwrap())
+        Some(seed_legacy(&db, &signing).await?)
     };
     migrator.run(&db).await.unwrap();
     let field_cipher =
@@ -2648,4 +2648,5 @@ async fn marketplace_workflow(
     if state.media_dir.exists() {
         tokio::fs::remove_dir_all(&state.media_dir).await.unwrap();
     }
+    Ok(())
 }
