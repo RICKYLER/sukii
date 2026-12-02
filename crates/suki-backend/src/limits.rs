@@ -74,6 +74,55 @@ impl RateLimits {
     }
 }
 
+async fn persistent_auth_limit(s: &App, address: std::net::IpAddr) -> Result<()> {
+    const LIMIT: i64 = 5;
+    const WINDOW_SECONDS: i64 = 60;
+
+    let timestamp = crate::now();
+    let reset_at = timestamp + WINDOW_SECONDS;
+    let key = crate::hash(&format!("auth-ingress:{address}"));
+    let mut tx = s.db.begin().await?;
+
+    // Bound table growth when client addresses churn; the indexed predicate
+    // removes only windows that have been expired for at least one day.
+    sqlx::query("DELETE FROM ingress_attempts WHERE reset_at<? LIMIT 1000")
+        .bind(timestamp - 86_400)
+        .execute(&mut *tx)
+        .await?;
+
+    sqlx::query(
+        "INSERT INTO ingress_attempts(ip_hash,attempts,reset_at) VALUES (?,1,?) \
+         ON DUPLICATE KEY UPDATE \
+         attempts=IF(reset_at<=?,1,attempts+1), \
+         reset_at=IF(reset_at<=?, ?, reset_at)",
+    )
+    .bind(&key)
+    .bind(reset_at)
+    .bind(timestamp)
+    .bind(timestamp)
+    .bind(reset_at)
+    .execute(&mut *tx)
+    .await?;
+
+    let attempts: i64 =
+        sqlx::query_scalar("SELECT attempts FROM ingress_attempts WHERE ip_hash=? FOR UPDATE")
+            .bind(&key)
+            .fetch_one(&mut *tx)
+            .await?;
+
+    // Commit even rejected attempts: otherwise a transaction rollback would
+    // let an attacker bypass the limit by repeatedly exceeding it.
+    tx.commit().await?;
+
+    if attempts > LIMIT {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many authentication requests; retry later".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().clone();
@@ -102,11 +151,14 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
             s.rate_limits.api(ip)?;
         }
         if auth_path {
+            // Persist the hashed transport peer IP in MariaDB so every API replica
+            // enforces the stricter authentication ingress limit.
             // Authentication has a stricter per-IP ceiling in addition to the API ceiling.
             let ip = peer_ip.ok_or(ApiError(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Client address unavailable".into(),
             ))?;
+            persistent_auth_limit(&s, ip).await?;
             s.rate_limits.check(format!("auth:{ip}"), 5)?;
         }
         if upload_path || rider_path {
