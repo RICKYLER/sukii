@@ -9,6 +9,17 @@ use suki_shared::{
     },
 };
 
+// Password-bearing wire data stays serializable only inside the mobile client.
+#[derive(serde::Serialize)]
+struct RegistrationRequest<'a> {
+    name: &'a str,
+    email: &'a str,
+    phone: &'a str,
+    password: &'a str,
+    role: &'a str,
+    shop_name: Option<&'a str>,
+}
+
 #[component]
 pub fn AccountScreen() -> Element {
     let api = use_context::<Api>();
@@ -127,7 +138,15 @@ pub fn AccountScreen() -> Element {
                     spawn(async move {
                         let result = async {
                             if let Some(registration) = registration {
-                                let result: RegistrationResult = api.send(Method::POST, "/auth/register", &registration).await?;
+                                let body = RegistrationRequest {
+                                    name: &registration.name,
+                                    email: &registration.email,
+                                    phone: &registration.phone,
+                                    password: &registration.password,
+                                    role: &registration.role,
+                                    shop_name: registration.shop_name.as_deref(),
+                                };
+                                let result: RegistrationResult = api.send(Method::POST, "/auth/register", &body).await?;
                                 if result.status == AccountStatus::PendingApproval.as_str() {
                                     register.set(false);
                                     password.set(String::new());
