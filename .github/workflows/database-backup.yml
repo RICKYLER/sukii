@@ -36,7 +36,11 @@ jobs:
       - name: Install age and MariaDB client
         run: |
           sudo apt-get update
-          sudo apt-get install --yes age mariadb-client
+          sudo apt-get install --yes age curl
+          curl -LsS https://downloads.mariadb.com/MariaDB/mariadb_repo_setup \
+            | sudo bash -s -- --mariadb-server-version="mariadb-11.8"
+          sudo apt-get update
+          sudo apt-get install --yes mariadb-client
 
       - name: Wait for MariaDB
         env:
