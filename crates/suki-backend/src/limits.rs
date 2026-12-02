@@ -142,8 +142,8 @@ mod tests {
     #[test]
     fn applies_global_api_limit_per_peer() {
         let limiter = RateLimits::default();
-        let first: IpAddr = "192.0.2.10".parse().unwrap();
-        let second: IpAddr = "192.0.2.11".parse().unwrap();
+        let first = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10));
+        let second = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 11));
         for _ in 0..300 {
             assert!(limiter.api(first).is_ok());
         }
