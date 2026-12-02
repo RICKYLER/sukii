@@ -600,94 +600,109 @@ The prune script removes:
 > [!CAUTION]
 > The prune script **does not** delete financial records, orders, audit logs, or user accounts. Agree on legal retention periods and account erasure procedures (Philippine DPA / GDPR) with your legal team before going live. Do not delete financial evidence ad hoc.
 
-### 12.2 Backup Credentials File
+### 12.2 Dedicated Backup Database Account
+
+Do not use the application database credentials or MariaDB root for backups. Create a dedicated account restricted to the Suki database and the local database host. Grant only the read/metadata privileges required by the exact MariaDB dump options in use; validate the grant set against MariaDB 11.8 in a disposable database before production.
+
+Store its client defaults file outside the repository:
 
 ```bash
+sudo install -d -o suki -g suki -m 700 /etc/suki
 sudo tee /etc/suki/.mariadb-backup.cnf > /dev/null << 'EOF'
 [client]
 user=suki-backup
-password=BACKUP_USER_PASSWORD
+password=REPLACE_WITH_A_UNIQUE_BACKUP_ACCOUNT_PASSWORD
 host=127.0.0.1
-EOF
-sudo chmod 600 /etc/suki/.mariadb-backup.cnf
+```
+
+```bash
 sudo chown suki:suki /etc/suki/.mariadb-backup.cnf
+sudo chmod 600 /etc/suki/.mariadb-backup.cnf
 ```
+
+Use a separate, narrowly scoped restore account for the disposable `*_restore` database. Never grant the backup account write access to the production database.
+
+**Runtime database privilege limitation:** the current API runs SQLx migrations on every startup (`sqlx::migrate!().run(&db)`). Therefore its `DATABASE_URL` account needs schema-migration privileges as well as normal application access. Do not describe that account as DML-only. A true runtime/migration account split requires a separately controlled migration deployment step and a code/deployment change; that split is not implemented by this backup workstream. Until then, restrict the runtime account to the Suki database, keep MariaDB network access private, and protect `DATABASE_URL` as a production secret.
 
 ---
 
-## 13. Backups & Restore Testing
+## 13. Encrypted Backups & Restore Testing
 
-### 13.1 Nightly Backup
+### 13.1 Create and protect an age key
 
-```bash
-# /usr/local/bin/suki-backup.sh
-#!/bin/bash
-set -euo pipefail
-BACKUP_DIR=/var/backups/suki
-TIMESTAMP=$(date +%Y%m%d_%H%M%S)
-mkdir -p "$BACKUP_DIR"
-
-# Database dump
-mariadb-dump \
-  --defaults-file=/etc/suki/.mariadb-backup.cnf \
-  --single-transaction \
-  --routines \
-  --triggers \
-  suki | gzip > "$BACKUP_DIR/suki_${TIMESTAMP}.sql.gz"
-
-# Media directory (vendor photos)
-tar -czf "$BACKUP_DIR/suki-media_${TIMESTAMP}.tar.gz" \
-  -C /var/lib/suki vendor-images
-
-# Retain last 14 days
-find "$BACKUP_DIR" -name "*.gz" -mtime +14 -delete
-
-echo "Backup complete: $BACKUP_DIR/suki_${TIMESTAMP}.sql.gz"
-```
+Install the `age` package on the backup host. Generate the key pair on a trusted administrator workstation, not on the production server:
 
 ```bash
-sudo chmod 755 /usr/local/bin/suki-backup.sh
-
-# Schedule nightly at 01:00
-sudo tee /etc/cron.d/suki-backup > /dev/null << 'EOF'
-0 1 * * * suki /usr/local/bin/suki-backup.sh >> /var/log/suki-backup.log 2>&1
-EOF
+age-keygen -o suki-backup.agekey
+age-keygen -y suki-backup.agekey
 ```
 
-**Off-host copy:** Encrypt and ship backups off-site (S3, Backblaze B2, etc.). A backup that lives on the same server as the data is not a backup.
+The first command creates the private identity; the second prints its public recipient (the value beginning with `age1`). Store the private identity offline or in an approved secrets manager with tightly restricted recovery access. **Never copy the private identity to the production backup host or commit it to Git.** Configure only the public recipient on the backup host as `AGE_RECIPIENT`.
 
-### 13.2 Regular Restore Testing
+The encrypted backup scripts are:
+- `crates/suki-backend/scripts/backup.sh` — dumps MariaDB, compresses the stream, encrypts it with age, validates the encrypted-file header, and atomically publishes the output.
+- `crates/suki-backend/scripts/restore-test.sh` — decrypts to a mode-0600 temporary file, validates gzip integrity, and restores only into a separately created empty database ending in `_restore`.
 
-Monthly, restore into a temporary database ending in `_restore` and verify:
+Install the backup script:
 
 ```bash
-# Create a restore target (empty)
-mariadb -u root -e "CREATE DATABASE suki_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-
-# Restore
-zcat /var/backups/suki/suki_LATEST.sql.gz | mariadb -u root suki_restore
-
-# Compare table counts
-mariadb -u root -e "
-  SELECT table_name, table_rows
-  FROM information_schema.tables
-  WHERE table_schema IN ('suki', 'suki_restore')
-  ORDER BY table_name, table_schema;
-"
-
-# Compare key financial totals
-mariadb -u root suki_restore -e "
-  SELECT
-    (SELECT COUNT(*) FROM orders) AS orders,
-    (SELECT CAST(COALESCE(SUM(received_amount_centavos),0) AS SIGNED) FROM payments WHERE status='paid') AS total_received_centavos,
-    (SELECT COUNT(*) FROM users) AS users;
-"
-
-# Drop restore database when done
-mariadb -u root -e "DROP DATABASE suki_restore;"
+sudo install -o root -g root -m 0755 \
+  /path/to/suki/crates/suki-backend/scripts/backup.sh \
+  /usr/local/bin/suki-backup-db
 ```
 
----
+### 13.2 Nightly encrypted database backup
+
+```bash
+sudo install -d -o suki -g suki -m 700 /var/backups/suki
+```
+
+Set the public recipient in the service scheduler's protected environment/configuration (it is not a secret, but must be trusted). Schedule the following command as the `suki` service account, substituting the real public recipient:
+
+```bash
+MYSQL_CNF=/etc/suki/.mariadb-backup.cnf \
+DATABASE_NAME=suki \
+AGE_RECIPIENT=age1REPLACE_WITH_YOUR_PUBLIC_RECIPIENT \
+/usr/local/bin/suki-backup-db \
+  "/var/backups/suki/suki_$(date +%Y%m%d_%H%M%S).sql.gz.age"
+```
+
+For example, a cron entry can run it nightly at 01:00. Do not redirect database output or enable shell tracing (`set -x`) around credential-bearing commands. Monitor the exit status and alert on missed or failed backups. The script uses `umask 077`, a temporary file in the destination directory, `pipefail`, and an atomic rename; it will not publish a partial backup.
+
+Back up the vendor media directory separately and encrypt that archive with the same public recipient before it leaves the host. Do not leave plaintext tarballs in the backup directory. Keep database and media backup timestamps paired so the restored database references the matching media set.
+
+Retain encrypted backups according to an approved retention policy, and copy them off-host (for example, to a separately secured object-storage account). A backup stored only on the production server does not protect against server loss or compromise. Ensure the off-host copy preserves the encrypted bytes and verify that the upload completed before pruning local copies.
+
+### 13.3 Restore testing
+
+Monthly, restore a selected encrypted backup into a temporary, empty database ending in `_restore`. Perform the restore from a trusted recovery host that has access to the private age identity; do not put the private identity on the production backup server.
+
+Create an empty target database first, using an appropriately restricted restore operator:
+
+```bash
+mariadb -u restore_operator -p -e \
+  "CREATE DATABASE suki_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+```
+
+Run the repository restore script:
+
+```bash
+MYSQL_CNF=/secure/path/restore.cnf \
+RESTORE_DATABASE=suki_restore \
+AGE_IDENTITY=/secure/path/suki-backup.agekey \
+  /path/to/suki/crates/suki-backend/scripts/restore-test.sh \
+  /secure/backups/suki_YYYYMMDD_HHMMSS.sql.gz.age
+```
+
+The script refuses a non-`_restore` database, refuses a non-empty target, decrypts into a private temporary file, and runs `gzip -t` before sending SQL to MariaDB. Keep the private identity and restore credentials off the production host.
+
+After restore, compare table counts and key financial totals against the source database using an approved read-only process. Verify that the application can read the restored data in an isolated environment. Drop the temporary database only after recording the test result:
+
+```bash
+mariadb -u restore_operator -p -e "DROP DATABASE suki_restore;"
+```
+
+A successful encrypted-file creation is not proof of recoverability. Record the backup timestamp, off-host copy result, restore-test result, and the operator who performed the test. Also back up `DATA_ENCRYPTION_KEY`, `SUKI_INTEGRITY_KEY`, and other required application secrets separately using an approved secrets-recovery process; losing these keys can make protected database data unusable. Never store application keys beside the encrypted database backups.
 
 ## 14. Database Migration Procedure (Upgrades)
 
