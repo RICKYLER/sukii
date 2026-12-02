@@ -46,6 +46,7 @@ mariadb-dump \
   --single-transaction \
   --routines \
   --triggers \
+  --no-tablespaces \
   "$DATABASE_NAME" |
   gzip -c |
   age --encrypt --recipient "$AGE_RECIPIENT" --output "$scratch_file"
