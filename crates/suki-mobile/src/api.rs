@@ -17,6 +17,13 @@ use suki_shared::{
     realtime::OrderEvent,
 };
 
+// Keep password-bearing request serialization local to the mobile client.
+#[derive(Serialize)]
+struct LoginRequest<'a> {
+    email: &'a str,
+    password: &'a str,
+}
+
 #[derive(Clone)]
 pub struct Api {
     client: Client,
@@ -290,7 +297,11 @@ impl Api {
         let _guard = self.auth_lock.lock().await;
         #[cfg(not(target_arch = "wasm32"))]
         self.put_refresh_cookie();
-        let request = self.builder(Method::POST, "/auth/login").json(login);
+        let body = LoginRequest {
+            email: &login.email,
+            password: &login.password,
+        };
+        let request = self.builder(Method::POST, "/auth/login").json(&body);
         #[cfg(not(target_arch = "wasm32"))]
         let request = request.header(
             "X-Suki-Device",

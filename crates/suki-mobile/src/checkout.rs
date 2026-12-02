@@ -47,15 +47,17 @@ pub fn Basket() -> Element {
     let lines = (state.basket)();
     let catalog = state.catalog.read();
     let settings = (state.settings)();
-    let subtotal: i64 = lines
-        .iter()
-        .filter_map(|line| cost(line.price_centavos, line.quantity_milli))
-        .sum();
+    let subtotal_result = lines.iter().try_fold(0_i64, |total, line| {
+        total.checked_add(cost(line.price_centavos, line.quantity_milli)?)
+    });
+    let subtotal_valid = subtotal_result.is_some();
+    let subtotal = subtotal_result.unwrap_or_default();
     let pending = (state.pending)();
     let allow_edit = !busy() && pending.is_none();
-    let minimum_met = settings
-        .as_ref()
-        .is_some_and(|s| permits_goods_subtotal(subtotal, s.minimum_centavos));
+    let minimum_met = subtotal_valid
+        && settings
+            .as_ref()
+            .is_some_and(|s| permits_goods_subtotal(subtotal, s.minimum_centavos));
     let has_changes = lines.iter().any(|line| {
         !catalog.iter().any(|product| {
             product.id == line.product_id
@@ -64,18 +66,19 @@ pub fn Basket() -> Element {
         })
     });
     let mut vendors = std::collections::BTreeSet::new();
-    let milligrams: i64 = lines
-        .iter()
-        .filter_map(|line| {
-            let product = catalog.iter().find(|p| p.id == line.product_id)?;
-            vendors.insert(&product.vendor_id);
-            line_weight_milligrams(product.weight_grams, line.quantity_milli)
-        })
-        .sum();
-    let weight_grams = grams_rounded_up(milligrams);
+    let milligrams = lines.iter().try_fold(0_i64, |total, line| {
+        let product = catalog.iter().find(|p| p.id == line.product_id)?;
+        vendors.insert(&product.vendor_id);
+        total.checked_add(line_weight_milligrams(
+            product.weight_grams,
+            line.quantity_milli,
+        )?)
+    });
+    let weight_grams = milligrams.and_then(grams_rounded_up);
     let single_vendor = vendors.len() == 1;
-    let valid_weight = (1..=MAX_CART_WEIGHT_GRAMS).contains(&weight_grams);
-    let quoted = (quote)().filter(|q| q.weight_grams == Some(weight_grams));
+    let valid_weight =
+        weight_grams.is_some_and(|grams| (1..=MAX_CART_WEIGHT_GRAMS).contains(&grams));
+    let quoted = weight_grams.and_then(|grams| (quote)().filter(|q| q.weight_grams == Some(grams)));
     let can_checkout = minimum_met
         && !has_changes
         && single_vendor
@@ -93,7 +96,11 @@ pub fn Basket() -> Element {
                 p { class: "muted", "Minimum goods order: {peso(settings.minimum_centavos)}. Delivery is separate." }
             }
             if !lines.is_empty() {
-                p { "Estimated weight: {weight_grams} g" }
+                if let Some(weight_grams) = weight_grams {
+                    p { "Estimated weight: {weight_grams} g" }
+                } else {
+                    p { class: "notice", role: "alert", "Basket weight could not be validated. Remove invalid items and try again." }
+                }
                 if !single_vendor { p { class: "notice", "Choose items from one vendor stall per order." } }
                 if !valid_weight { p { class: "notice", "The basket must weigh between 1 g and 100 kg." } }
             }
@@ -121,7 +128,11 @@ pub fn Basket() -> Element {
                                 error.set("Enter valid latitude and longitude.".into());
                                 return;
                             }
-                            if !single_vendor || !valid_weight || has_changes { return; }
+                            if !subtotal_valid || !single_vendor || !valid_weight || has_changes { return; }
+                            let Some(weight_grams) = weight_grams else {
+                                error.set("Basket weight could not be validated.".into());
+                                return;
+                            };
                             let destination = WeightedDestination { address: address(), lat, lng, weight_grams };
                             let api = quote_api.clone();
                             quote.set(None);
@@ -173,7 +184,11 @@ pub fn Basket() -> Element {
                     if let Some(q) = &quoted {
                         div { class: "line", span { "Road distance" } strong { "{q.distance_meters} m" } }
                         div { class: "line", span { "Delivery fee" } strong { "{peso(q.delivery_fee_centavos)}" } }
-                        div { class: "line totals", span { "Estimated total" } strong { "{peso(subtotal + q.delivery_fee_centavos)}" } }
+                        if let Some(total) = subtotal.checked_add(q.delivery_fee_centavos) {
+                            div { class: "line totals", span { "Estimated total" } strong { "{peso(total)}" } }
+                        } else {
+                            p { role: "alert", "The estimated total exceeds the supported amount." }
+                        }
                     }
                 } else {
                     p { "The last order submission may still have gone through. Retry the same request to confirm its result." }
@@ -185,6 +200,14 @@ pub fn Basket() -> Element {
                         let request = if let Some(existing) = (state.pending)() {
                             existing
                         } else {
+                            if !subtotal_valid {
+                                error.set("Basket subtotal could not be validated.".into());
+                                return;
+                            }
+                            let Some(weight_grams) = weight_grams else {
+                                error.set("Basket weight could not be validated.".into());
+                                return;
+                            };
                             let Some(q) = (quote)().filter(|q| q.expires_at > now() && q.weight_grams == Some(weight_grams)) else {
                                 error.set("The quote expired. Get an updated quote.".into());
                                 return;
@@ -254,10 +277,16 @@ fn BasketRow(line: BasketLine, editable: bool) -> Element {
         .filter(|p| p.available && p.price_centavos != line.price_centavos)
         .map(|p| p.price_centavos);
     let id = line.product_id;
-    let amount = cost(line.price_centavos, line.quantity_milli).unwrap_or_default();
+    let amount = cost(line.price_centavos, line.quantity_milli);
     rsx! {
         div { class: "basket-row",
-            div { class: "line", strong { "{name}" } strong { "{peso(amount)}" } }
+            div { class: "line", strong { "{name}" }
+                if let Some(amount) = amount {
+                    strong { "{peso(amount)}" }
+                } else {
+                    strong { role: "alert", "Invalid amount" }
+                }
+            }
             div { class: "line",
                 span { "{line.quantity_milli / 1000} {unit} · {peso(line.price_centavos)} each" }
                 div { class: "actions",
@@ -283,7 +312,9 @@ fn BasketRow(line: BasketLine, editable: bool) -> Element {
 }
 
 fn quantity(state: &mut State, id: i64, delta: i64) {
-    if let Some(item) = state.basket.write().iter_mut().find(|v| v.product_id == id) {
-        item.quantity_milli = (item.quantity_milli + delta).clamp(1000, MAX_QUANTITY_MILLI);
+    if let Some(item) = state.basket.write().iter_mut().find(|v| v.product_id == id)
+        && let Some(next) = item.quantity_milli.checked_add(delta)
+    {
+        item.quantity_milli = next.clamp(1000, MAX_QUANTITY_MILLI);
     }
 }

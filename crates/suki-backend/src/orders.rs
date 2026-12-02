@@ -315,7 +315,9 @@ pub async fn create(
             ));
         }
         let value = cost(p.price_centavos, line.quantity_milli)?;
-        subtotal += value;
+        subtotal = subtotal
+            .checked_add(value)
+            .ok_or(ApiError::bad("Goods subtotal exceeds the supported limit"))?;
         let line_weight = line_weight_milligrams(p.weight_grams, line.quantity_milli)
             .ok_or(ApiError::bad("Invalid item weight"))?;
         lines.push(SnapshotItem {
@@ -347,8 +349,13 @@ pub async fn create(
                 "Each order must contain goods from one vendor stall",
             ));
         }
-        let milligrams = lines.iter().map(|line| line.line_weight_milligrams).sum();
-        if grams_rounded_up(milligrams) != quoted_grams {
+        let milligrams = lines
+            .iter()
+            .try_fold(0_i64, |total, line| {
+                total.checked_add(line.line_weight_milligrams)
+            })
+            .ok_or(ApiError::bad("Basket weight exceeds the supported limit"))?;
+        if grams_rounded_up(milligrams) != Some(quoted_grams) {
             return Err(ApiError::conflict(
                 "Basket weight changed; request a new delivery quote",
             ));

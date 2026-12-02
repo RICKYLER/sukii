@@ -90,7 +90,12 @@ pub async fn send_message(
     let created = now();
     let nonce = id();
     let hash = hash_message(&oid, &u.id, &u.role, &content, created, &nonce);
-    let signature = s.integrity_key.sign(CHAT_AUTH, &hash);
+    let signature = s.integrity_key.sign(CHAT_AUTH, &hash).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Chat message signing unavailable".into(),
+        )
+    })?;
     let row = sqlx::query(
         "INSERT INTO chat_messages(order_id,sender_id,content,created_at,sender_role,nonce,hash,signature) VALUES(?,?,?,?,?,?,?,?)",
     )

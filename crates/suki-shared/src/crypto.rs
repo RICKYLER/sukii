@@ -78,20 +78,22 @@ impl IntegrityKey {
         Ok(Self(key))
     }
 
-    fn mac(&self, domain: &str, hash: &str) -> Hmac<Sha256> {
-        let mut mac = Hmac::<Sha256>::new_from_slice(&self.0).expect("HMAC accepts any key length");
+    fn mac(&self, domain: &str, hash: &str) -> Result<Hmac<Sha256>, hmac::digest::InvalidLength> {
+        let mut mac = Hmac::<Sha256>::new_from_slice(&self.0)?;
         mac.update(&digest(domain, &[hash]));
-        mac
+        Ok(mac)
     }
 
-    pub fn sign(&self, domain: &str, hash: &str) -> String {
-        hex::encode(self.mac(domain, hash).finalize().into_bytes())
+    pub fn sign(&self, domain: &str, hash: &str) -> Result<String, hmac::digest::InvalidLength> {
+        Ok(hex::encode(self.mac(domain, hash)?.finalize().into_bytes()))
     }
 
     pub fn verify(&self, domain: &str, hash: &str, tag: &str) -> bool {
         let mut decoded = [0; 32];
         hex::decode_to_slice(tag, &mut decoded).is_ok()
-            && self.mac(domain, hash).verify_slice(&decoded).is_ok()
+            && self
+                .mac(domain, hash)
+                .is_ok_and(|mac| mac.verify_slice(&decoded).is_ok())
     }
 }
 
@@ -138,7 +140,7 @@ mod tests {
         let key = IntegrityKey::from_hex(&"ab".repeat(32)).unwrap();
         let message = hash_message("order", "sender", "customer", "Hello", 1, "nonce");
         let altered = hash_message("order", "sender", "customer", "Bye", 1, "nonce");
-        let tag = key.sign(CHAT_AUTH, &message);
+        let tag = key.sign(CHAT_AUTH, &message).unwrap();
         assert!(verify_hash(&message, &message));
         assert!(!verify_hash(&altered, &message));
         assert!(key.verify(CHAT_AUTH, &message, &tag));
@@ -146,7 +148,7 @@ mod tests {
         assert!(!key.verify(TRANSACTION_AUTH, &message, &tag));
 
         let expected = hash_transaction("order", 9, "status", "actor", 2, "paid", "prev");
-        let tag = key.sign(TRANSACTION_AUTH, &expected);
+        let tag = key.sign(TRANSACTION_AUTH, &expected).unwrap();
         assert!(key.verify(TRANSACTION_AUTH, &expected, &tag));
         for changed in [
             hash_transaction("order", 9, "status", "actor", 2, "unpaid", "prev"),
