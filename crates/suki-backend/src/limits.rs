@@ -80,6 +80,13 @@ async fn persistent_auth_limit(s: &App, address: std::net::IpAddr) -> Result<()>
     let key = crate::hash(&format!("auth-ingress:{address}"));
     let mut tx = s.db.begin().await?;
 
+    // Bound table growth when client addresses churn; the indexed predicate
+    // removes only windows that have been expired for at least one day.
+    sqlx::query("DELETE FROM ingress_attempts WHERE reset_at<? LIMIT 1000")
+        .bind(timestamp - 86_400)
+        .execute(&mut *tx)
+        .await?;
+
     sqlx::query(
         "INSERT INTO ingress_attempts(ip_hash,attempts,reset_at) VALUES (?,1,?) \
          ON DUPLICATE KEY UPDATE \
