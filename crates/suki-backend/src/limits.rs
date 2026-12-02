@@ -70,6 +70,49 @@ impl RateLimits {
     }
 }
 
+
+async fn persistent_auth_limit(s: &App, address: std::net::IpAddr) -> Result<()> {
+    const LIMIT: i64 = 5;
+    const WINDOW_SECONDS: i64 = 60;
+
+    let timestamp = crate::now();
+    let reset_at = timestamp + WINDOW_SECONDS;
+    let key = crate::hash(&format!("auth-ingress:{address}"));
+    let mut tx = s.db.begin().await?;
+
+    sqlx::query(
+        "INSERT INTO ingress_attempts(ip_hash,attempts,reset_at) VALUES (?,1,?) \
+         ON DUPLICATE KEY UPDATE \
+         attempts=IF(reset_at<=?,1,attempts+1), \
+         reset_at=IF(reset_at<=?, ?, reset_at)",
+    )
+    .bind(&key)
+    .bind(reset_at)
+    .bind(timestamp)
+    .bind(timestamp)
+    .bind(reset_at)
+    .execute(&mut *tx)
+    .await?;
+
+    let attempts: i64 =
+        sqlx::query_scalar("SELECT attempts FROM ingress_attempts WHERE ip_hash=? FOR UPDATE")
+            .bind(&key)
+            .fetch_one(&mut *tx)
+            .await?;
+
+    // Commit even rejected attempts: otherwise a transaction rollback would
+    // let an attacker bypass the limit by repeatedly exceeding it.
+    tx.commit().await?;
+
+    if attempts > LIMIT {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many authentication requests; retry later".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().clone();
@@ -87,7 +130,9 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
             && method == Method::PUT);
     let result = async {
         if auth_path {
-            // Never trust forwarded headers from an untrusted client.
+            // Never trust forwarded headers from an untrusted client. Hash the
+            // transport peer address and persist the window in MariaDB so every
+            // API replica enforces the same ingress limit.
             let peer = req
                 .extensions()
                 .get::<ConnectInfo<SocketAddr>>()
@@ -95,7 +140,7 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
                     StatusCode::SERVICE_UNAVAILABLE,
                     "Client address unavailable".into(),
                 ))?;
-            s.rate_limits.check(format!("auth:{}", peer.0.ip()), 5)?;
+            persistent_auth_limit(&s, peer.0.ip()).await?;
         }
         if upload_path || rider_path {
             let user = auth::authenticate(&s, req.headers()).await?;
