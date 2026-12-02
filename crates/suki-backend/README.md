@@ -128,7 +128,7 @@ Customer reference photos and order evidence use `R2_PRIVATE_BUCKET_NAME`, a sep
 
 Private bucket uploads are written before their MariaDB metadata transaction. If the database transaction fails, an unreferenced private object may remain and should be reconciled by an operator before deletion. Configure a lifecycle/retention policy only after agreeing on evidence retention and dispute requirements.
 
-Authentication routes allow five requests per minute per socket IP; uploads allow ten requests per minute per authenticated user; courier location updates allow 120 requests per minute per session. The API ignores forwarded IP headers, so configure an ingress limit per client when behind a proxy. Limits are held in each API process and reset on restart; distributed deployments require shared ingress enforcement.
+API routes have a broad ceiling of 300 requests per minute per observed socket IP. Authentication routes additionally allow five requests per minute per socket IP; uploads allow ten requests per minute per authenticated user; courier location updates allow 120 requests per minute per session. The API deliberately ignores forwarded IP headers. When deployed behind a reverse proxy, configure per-client ingress limits and ensure the proxy/network design does not collapse all clients into one backend peer identity. Limits are held in each API process and reset on restart; distributed deployments require shared ingress enforcement.
 
 
 Real Google routing and GCash transactions need provider testing. The database integration test uses its own synthetic Routes server.

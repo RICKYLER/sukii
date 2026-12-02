@@ -153,11 +153,13 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
         if auth_path {
             // Persist the hashed transport peer IP in MariaDB so every API replica
             // enforces the stricter authentication ingress limit.
+            // Authentication has a stricter per-IP ceiling in addition to the API ceiling.
             let ip = peer_ip.ok_or(ApiError(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Client address unavailable".into(),
             ))?;
             persistent_auth_limit(&s, ip).await?;
+            s.rate_limits.check(format!("auth:{ip}"), 5)?;
         }
         if upload_path || rider_path {
             let user = auth::authenticate(&s, req.headers()).await?;

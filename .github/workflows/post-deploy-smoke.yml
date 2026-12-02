@@ -1,0 +1,50 @@
+name: Post-deployment smoke checks
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: HTTPS base URL of the deployed Suki API (without trailing slash)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: post-deploy-smoke
+  cancel-in-progress: false
+
+jobs:
+  health:
+    name: Verify deployed API health
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate target URL
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          case "$BASE_URL" in
+            https://*) ;;
+            *) echo "::error::Only HTTPS deployment URLs are allowed."; exit 1 ;;
+          esac
+          if [[ "$BASE_URL" == *\?* || "$BASE_URL" == *\#* ]]; then
+            echo "::error::Provide an origin/base URL, not a URL with query or fragment."
+            exit 1
+          fi
+      - name: Check API and database readiness
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error --max-time 10 \
+              "${BASE_URL%/}/api/health"; then
+              echo "Health endpoint returned success."
+              exit 0
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              sleep $((attempt * 5))
+            fi
+          done
+          echo "::error::Health check failed after bounded retries. Deployment must be investigated or rolled back."
+          exit 1
