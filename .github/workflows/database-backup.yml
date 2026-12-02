@@ -33,34 +33,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install age and MariaDB client
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes age curl
-          curl -LsS https://downloads.mariadb.com/MariaDB/mariadb_repo_setup \
-            | sudo bash -s -- --mariadb-server-version="mariadb-11.8"
-          sudo apt-get update
-          sudo apt-get install --yes mariadb-client
-
-      - name: Wait for MariaDB
-        env:
-          MYSQL_PWD: root-test-password
-        run: |
-          for attempt in $(seq 1 30); do
-            if mariadb --host=127.0.0.1 --user=root --execute='SELECT 1' >/dev/null 2>&1; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "MariaDB did not become ready" >&2
-          exit 1
-
-      - name: Exercise real age encryption and MariaDB 11.8 restore
-        env:
-          MYSQL_PWD: root-test-password
+      - name: Install age in the MariaDB 11.8 service container
         run: |
           set -euo pipefail
-          mariadb --host=127.0.0.1 --user=root <<'SQL'
+          container_id="$(docker ps --filter ancestor=mariadb:11.8 --format '{{.ID}}' | head -n 1)"
+          test -n "$container_id"
+          docker exec "$container_id" apt-get update
+          docker exec "$container_id" apt-get install --yes age
+          docker cp crates/suki-backend/scripts/backup.sh "$container_id:/tmp/backup.sh"
+          docker cp crates/suki-backend/scripts/restore-test.sh "$container_id:/tmp/restore-test.sh"
+
+      - name: Exercise real age encryption and MariaDB 11.8 restore
+        run: |
+          set -euo pipefail
+          container_id="$(docker ps --filter ancestor=mariadb:11.8 --format '{{.ID}}' | head -n 1)"
+          docker exec -i "$container_id" bash -s <<'REMOTE'
+          set -euo pipefail
+          export MYSQL_PWD=root-test-password
+
+          mariadb --user=root <<'SQL'
           CREATE DATABASE suki CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
           CREATE USER 'suki_backup'@'%' IDENTIFIED BY 'backup-test-password';
           GRANT SELECT, SHOW VIEW, TRIGGER, EVENT ON suki.* TO 'suki_backup'@'%';
@@ -87,9 +78,9 @@ jobs:
           export MYSQL_CNF="$temp_dir/backup.cnf"
           export DATABASE_NAME=suki
           export AGE_RECIPIENT="$recipient"
-          crates/suki-backend/scripts/backup.sh "$temp_dir/suki.sql.gz.age"
+          /bin/bash /tmp/backup.sh "$temp_dir/suki.sql.gz.age"
 
-          mariadb --host=127.0.0.1 --user=root --execute='CREATE DATABASE suki_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+          mariadb --user=root --execute='CREATE DATABASE suki_restore CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
           cat > "$temp_dir/restore.cnf" <<'CNF'
           [client]
           user=root
@@ -100,8 +91,9 @@ jobs:
           export MYSQL_CNF="$temp_dir/restore.cnf"
           export RESTORE_DATABASE=suki_restore
           export AGE_IDENTITY="$temp_dir/identity.txt"
-          crates/suki-backend/scripts/restore-test.sh "$temp_dir/suki.sql.gz.age"
+          /bin/bash /tmp/restore-test.sh "$temp_dir/suki.sql.gz.age"
 
           restored="$(mariadb --defaults-extra-file="$temp_dir/restore.cnf" --batch --skip-column-names suki_restore -e 'SELECT value_text FROM backup_probe WHERE id=1')"
           test "$restored" = "age-round-trip-ok"
           echo "Encrypted backup and MariaDB 11.8 restore round-trip passed."
+          REMOTE
