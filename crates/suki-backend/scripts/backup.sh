@@ -34,7 +34,10 @@ scratch_file="$(mktemp "${output_file}.tmp.XXXXXX")"
 cleanup() {
   rm -f -- "$scratch_file"
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Encrypt the compressed dump before it reaches persistent storage.
 # pipefail ensures dump, compression, or encryption failures abort the backup.
@@ -56,5 +59,9 @@ head -c 20 "$scratch_file" | grep -q '^age-encryption.org/' || {
   exit 1
 }
 
-mv -f -- "$scratch_file" "$output_file"
+mv -n -- "$scratch_file" "$output_file"
+[[ ! -e "$scratch_file" ]] || {
+  echo "Backup destination already exists: $output_file" >&2
+  exit 1
+}
 trap - EXIT HUP INT TERM
