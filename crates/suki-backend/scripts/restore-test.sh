@@ -43,7 +43,10 @@ scratch_file="$(mktemp "${TMPDIR:-/tmp}/suki-restore.XXXXXX")"
 cleanup() {
   rm -f -- "$scratch_file"
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Authenticate/decrypt to a private temporary file, then validate gzip before
 # sending any SQL to the restore database.
