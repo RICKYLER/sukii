@@ -6,7 +6,7 @@ on:
       - "crates/suki-backend/scripts/**"
       - ".github/workflows/database-backup.yml"
   push:
-    branches: [main]
+    branches: [main, security/p1-database-backups]
     paths:
       - "crates/suki-backend/scripts/**"
       - ".github/workflows/database-backup.yml"
