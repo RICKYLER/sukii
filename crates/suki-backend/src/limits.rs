@@ -7,7 +7,7 @@ use axum::{
 };
 use std::{
     collections::{HashMap, VecDeque},
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -19,6 +19,10 @@ const MAX_KEYS: usize = 10_000;
 pub struct RateLimits(Mutex<HashMap<String, VecDeque<Instant>>>);
 
 impl RateLimits {
+    pub fn api(&self, ip: IpAddr) -> Result<()> {
+        self.check(format!("api:{ip}"), 300)
+    }
+
     pub fn upload(&self, user_id: &str) -> Result<()> {
         self.check(format!("upload:{user_id}"), 10)
     }
@@ -86,16 +90,24 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
             && path.ends_with("/location")
             && method == Method::PUT);
     let result = async {
+        // Apply a broad per-peer ceiling to every API route. The peer address
+        // comes from the accepted socket, never from client-controlled proxy headers.
+        let peer_ip = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|peer| peer.0.ip());
+        if path.starts_with("/api/")
+            && let Some(ip) = peer_ip
+        {
+            s.rate_limits.api(ip)?;
+        }
         if auth_path {
-            // Never trust forwarded headers from an untrusted client.
-            let peer = req
-                .extensions()
-                .get::<ConnectInfo<SocketAddr>>()
-                .ok_or(ApiError(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "Client address unavailable".into(),
-                ))?;
-            s.rate_limits.check(format!("auth:{}", peer.0.ip()), 5)?;
+            // Authentication has a stricter per-IP ceiling in addition to the API ceiling.
+            let ip = peer_ip.ok_or(ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Client address unavailable".into(),
+            ))?;
+            s.rate_limits.check(format!("auth:{ip}"), 5)?;
         }
         if upload_path || rider_path {
             let user = auth::authenticate(&s, req.headers()).await?;
@@ -127,6 +139,21 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn applies_global_api_limit_per_peer() {
+        let limiter = RateLimits::default();
+        let first: IpAddr = "192.0.2.10".parse().unwrap();
+        let second: IpAddr = "192.0.2.11".parse().unwrap();
+        for _ in 0..300 {
+            assert!(limiter.api(first).is_ok());
+        }
+        assert_eq!(
+            limiter.api(first).unwrap_err().0,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert!(limiter.api(second).is_ok());
+    }
+
     #[test]
     fn enforces_exact_limit_and_keeps_identities_separate() {
         let limiter = RateLimits::default();
