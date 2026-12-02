@@ -70,7 +70,6 @@ impl RateLimits {
     }
 }
 
-
 async fn persistent_auth_limit(s: &App, address: std::net::IpAddr) -> Result<()> {
     const LIMIT: i64 = 5;
     const WINDOW_SECONDS: i64 = 60;
