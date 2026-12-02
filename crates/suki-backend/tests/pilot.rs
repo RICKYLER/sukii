@@ -255,7 +255,7 @@ const LEGACY_ADDRESS: &str = "123 Synthetic Legacy Address, Davao City";
 async fn seed_legacy(
     db: &sqlx::MySqlPool,
     key: &suki_shared::crypto::IntegrityKey,
-) -> (String, String) {
+) -> Result<(String, String), Box<dyn std::error::Error + Send + Sync>> {
     use suki_shared::{
         crypto::{SNAPSHOT_AUTH, TRANSACTION_AUTH, hash_snapshot, hash_transaction},
         payments::PaymentMethod,
@@ -293,7 +293,7 @@ async fn seed_legacy(
     .bind(&order)
     .bind(payload)
     .bind(&hash)
-    .bind(key.sign(SNAPSHOT_AUTH, &hash))
+    .bind(key.sign(SNAPSHOT_AUTH, &hash)?)
     .execute(db)
     .await
     .unwrap();
@@ -309,7 +309,7 @@ async fn seed_legacy(
         let tag = key.sign(
             TRANSACTION_AUTH,
             &hash_transaction(&order, id, &event, &customer, created, &payload, &previous),
-        );
+        )?;
         sqlx::query("UPDATE order_integrity SET actor_id=?,tag=? WHERE id=?")
             .bind(&customer)
             .bind(&tag)
@@ -319,7 +319,7 @@ async fn seed_legacy(
             .unwrap();
         previous = tag;
     }
-    (order, hash)
+    Ok((order, hash))
 }
 
 #[tokio::test]
@@ -341,7 +341,7 @@ async fn full_order_and_authorization() {
         None
     } else {
         migrator.run_to(7, &db).await.unwrap();
-        Some(seed_legacy(&db, &signing).await)
+        Some(seed_legacy(&db, &signing).await.unwrap())
     };
     migrator.run(&db).await.unwrap();
     let field_cipher =
