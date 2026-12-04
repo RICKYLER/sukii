@@ -110,7 +110,7 @@ pub async fn verify(
         .ok_or(ApiError::bad("Payment not found"))?;
     let mut tx = s.db.begin().await?;
     let o = orders::locked(&mut tx, &u, &oid).await?;
-    if o.is_cod() || u.role == "courier" && o.vendor_id.is_none() {
+    if o.is_cod() {
         return Err(ApiError::forbidden());
     }
     let p: Payment = sqlx::query_as("SELECT * FROM payments WHERE id=? FOR UPDATE")
