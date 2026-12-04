@@ -101,7 +101,8 @@ pub async fn verify(
     Path(pid): Path<String>,
     Json(v): Json<Verification>,
 ) -> Result<Json<StatusResult>> {
-    u.require(&["admin", "courier"])?;
+    // GCash evidence verification is an admin-only financial control; couriers collect COD only.
+    u.require(&["admin"])?;
     let oid: String = sqlx::query_scalar("SELECT order_id FROM payments WHERE id=?")
         .bind(&pid)
         .fetch_optional(&s.db)
