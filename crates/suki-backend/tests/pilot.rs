@@ -1686,7 +1686,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         [&customer, &vendor, &courier, &admin, &vendor2],
         &courier_id,
     )
-    .await;
+    .await?;
 
     ok(
         &app,
@@ -1729,7 +1729,7 @@ async fn marketplace_workflow(
     address: std::net::SocketAddr,
     [customer, vendor, rider, admin, stranger]: [&str; 5],
     rider_id: &str,
-) {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::{
         connect_async,
@@ -2667,4 +2667,5 @@ async fn marketplace_workflow(
     if state.media_dir.exists() {
         tokio::fs::remove_dir_all(&state.media_dir).await.unwrap();
     }
+    Ok(())
 }
