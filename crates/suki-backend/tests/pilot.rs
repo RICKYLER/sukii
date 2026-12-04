@@ -2398,6 +2398,24 @@ async fn marketplace_workflow(
         json!({"reference":"VENDOR-COD-001"}),
     )
     .await;
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            &format!("{path}/vendor-settlement"),
+            rider,
+            json!({"reference":"VENDOR-COD-002"}),
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let settlement_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM vendor_settlements WHERE order_id=?")
+            .bind(order["id"].as_str().ok_or("order response missing id")?)
+            .fetch_one(&state.db)
+            .await?;
+    assert_eq!(settlement_count, 1);
     ok(app, "PATCH", &status, rider, json!({"status":"completed"})).await;
     let delivered = ok(app, "GET", &path, customer, Value::Null).await;
     assert_eq!(delivered["snapshot"], order["snapshot"]);
