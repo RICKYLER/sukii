@@ -323,7 +323,9 @@ pub async fn settle_vendor(
             .fetch_optional(&mut *tx)
             .await?;
     if existing.is_some() {
-        return Err(ApiError::conflict("Vendor settlement has already been recorded"));
+        return Err(ApiError::conflict(
+            "Vendor settlement has already been recorded",
+        ));
     }
     let amount = o
         .final_goods_centavos
