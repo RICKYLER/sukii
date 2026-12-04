@@ -1220,18 +1220,20 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     assert_eq!(pending["order"]["status"], "payment_verification");
     assert_eq!(pending["order"]["payment_status"], "under_verification");
     assert!(pending["refunds"].as_array().unwrap().is_empty());
-    assert_eq!(
-        call(
-            &app,
-            "POST",
-            &verify,
-            &customer,
-            json!({"approved":true,"received_amount_centavos":54432})
-        )
-        .await
-        .0,
-        403
-    );
+    for actor in [&customer, &vendor, &courier] {
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                &verify,
+                actor,
+                json!({"approved":true,"received_amount_centavos":54432}),
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
     assert_eq!(
         call(
             &app,
@@ -1272,6 +1274,19 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         json!({"courier_id":courier_id}),
     )
     .await;
+    // Assignment does not grant couriers permission to verify GCash evidence.
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &verify,
+            &courier,
+            json!({"approved":true,"received_amount_centavos":54432}),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     ok(
         &app,
         "PATCH",
