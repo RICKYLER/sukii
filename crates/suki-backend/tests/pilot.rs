@@ -1309,8 +1309,17 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         )
     );
     let statuses = [first.0, second.0];
-    assert_eq!(statuses.iter().filter(|status| status.is_success()).count(), 1);
-    assert_eq!(statuses.iter().filter(|status| **status == StatusCode::CONFLICT).count(), 1);
+    assert_eq!(
+        statuses.iter().filter(|status| status.is_success()).count(),
+        1
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CONFLICT)
+            .count(),
+        1
+    );
 
     // Replaying an approval after the successful concurrent request is rejected.
     assert_eq!(
