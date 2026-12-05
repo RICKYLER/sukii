@@ -89,16 +89,16 @@ const fn valid_release_api_origin(value: &str) -> bool {
         return false;
     }
 
-    let authority = &bytes[start..index];
-    if authority.is_empty() || authority[0] == b'.' || authority[0] == b'-' {
+    let authority_len = index - start;
+    if authority_len == 0 || bytes[start] == b'.' || bytes[start] == b'-' {
         return false;
     }
-    let mut host_end = authority.len();
-    let mut port_start = authority.len();
+    let mut host_end = authority_len;
+    let mut port_start = authority_len;
     let mut cursor = 0;
-    while cursor < authority.len() {
-        if authority[cursor] == b':' {
-            if port_start != authority.len() {
+    while cursor < authority_len {
+        if bytes[start + cursor] == b':' {
+            if port_start != authority_len {
                 return false;
             }
             host_end = cursor;
@@ -106,20 +106,20 @@ const fn valid_release_api_origin(value: &str) -> bool {
         }
         cursor += 1;
     }
-    if host_end == 0 || authority[host_end - 1] == b'.' || authority[host_end - 1] == b'-' {
+    if host_end == 0 || bytes[start + host_end - 1] == b'.' || bytes[start + host_end - 1] == b'-' {
         return false;
     }
-    if host_end < authority.len() && port_start == authority.len() {
+    if host_end < authority_len && port_start == authority_len {
         return false;
     }
-    if port_start < authority.len() {
+    if port_start < authority_len {
         let mut port = 0_u32;
         let mut digit = port_start;
-        if digit == authority.len() {
+        if digit == authority_len {
             return false;
         }
-        while digit < authority.len() {
-            let byte = authority[digit];
+        while digit < authority_len {
+            let byte = bytes[start + digit];
             if !byte.is_ascii_digit() {
                 return false;
             }
@@ -136,7 +136,7 @@ const fn valid_release_api_origin(value: &str) -> bool {
     let mut previous_dot = false;
     let mut host_index = 0;
     while host_index < host_end {
-        let byte = authority[host_index];
+        let byte = bytes[start + host_index];
         if byte == b'.' && previous_dot {
             return false;
         }
