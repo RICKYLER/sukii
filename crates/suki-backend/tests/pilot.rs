@@ -1162,9 +1162,19 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         call(&app, "POST", "/api/orders", &customer, body).await.0,
         409
     );
+    // Order detail is restricted to the owning customer, assigned courier, or admin.
     assert_eq!(call(&app, "GET", &path, &other, Value::Null).await.0, 403);
     assert_eq!(call(&app, "GET", &path, &courier, Value::Null).await.0, 403);
+    assert_eq!(call(&app, "GET", &path, &vendor, Value::Null).await.0, 403);
     assert_eq!(call(&app, "GET", &path, "", Value::Null).await.0, 401);
+    let admin_detail = ok(&app, "GET", &path, &admin, Value::Null).await;
+    assert_eq!(admin_detail["order"]["id"], oid);
+    let customer_orders = ok(&app, "GET", "/api/orders", &customer, Value::Null).await;
+    assert!(customer_orders.as_array().unwrap().iter().any(|order| order["id"] == oid));
+    let other_orders = ok(&app, "GET", "/api/orders", &other, Value::Null).await;
+    assert!(!other_orders.as_array().unwrap().iter().any(|order| order["id"] == oid));
+    let admin_orders = ok(&app, "GET", "/api/orders", &admin, Value::Null).await;
+    assert!(admin_orders.as_array().unwrap().iter().any(|order| order["id"] == oid));
     ok(
         &app,
         "PUT",
@@ -1456,14 +1466,22 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .0,
         409
     );
-    ok(
-        &app,
-        "PATCH",
-        &format!("{path}/status"),
-        &courier,
-        json!({"status":"out_for_delivery"}),
-    )
-    .await;
+    // Competing requests for the same lifecycle transition must serialize:
+    // one succeeds and the stale competing transition receives a conflict.
+    let transition_path = format!("{path}/status");
+    let (first_transition, second_transition) = tokio::join!(
+        call(&app, "PATCH", &transition_path, &courier, json!({"status":"out_for_delivery"})),
+        call(&app, "PATCH", &transition_path, &courier, json!({"status":"out_for_delivery"})),
+    );
+    let transition_statuses = [first_transition.0, second_transition.0];
+    assert_eq!(
+        transition_statuses.iter().filter(|status| status.is_success()).count(),
+        1
+    );
+    assert_eq!(
+        transition_statuses.iter().filter(|status| **status == StatusCode::CONFLICT).count(),
+        1
+    );
     assert_eq!(
         call(
             &app,
