@@ -101,7 +101,9 @@ pub async fn verify(
     Path(pid): Path<String>,
     Json(v): Json<Verification>,
 ) -> Result<Json<StatusResult>> {
-    u.require(&["admin", "courier"])?;
+    // GCash approval is a financial control and must be performed by an allowlisted admin.
+    // Couriers may collect COD cash, but cannot verify customer-submitted GCash evidence.
+    u.require(&["admin"])?;
     let oid: String = sqlx::query_scalar("SELECT order_id FROM payments WHERE id=?")
         .bind(&pid)
         .fetch_optional(&s.db)
@@ -178,7 +180,7 @@ pub async fn verify(
         &u.id,
         "payment.verify",
         &pid,
-        json!({"approved":v.approved,"received_centavos":v.received_amount_centavos}),
+        json!({"approved":v.approved,"received_centavos":v.received_amount_centavos,"method":"manual_gcash_review","evidence_payment_id":pid}),
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
