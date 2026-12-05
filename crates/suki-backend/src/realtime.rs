@@ -143,16 +143,19 @@ pub async fn update_location(
 
 async fn store_location(s: &App, u: &User, oid: &str, v: Position) -> Result<PositionResult> {
     coordinates(v.lat, v.lng)?;
+    u.require(&["courier", "admin"])?;
+    let observed_at = v
+        .observed_at
+        .ok_or_else(|| ApiError::bad("Location observation timestamp is required"))?;
     if v.heading
         .is_some_and(|h| !h.is_finite() || !(0.0..360.0).contains(&h))
         || v.speed
             .is_some_and(|speed| !speed.is_finite() || !(0.0..=150.0).contains(&speed))
-        || v.observed_at
-            .is_some_and(|t| t < now() - 30 || t > now() + 5)
+        || observed_at < now() - 30
+        || observed_at > now() + 5
     {
         return Err(ApiError::bad("Invalid or stale location telemetry"));
     }
-    u.require(&["courier", "admin"])?;
     let mut tx = s.db.begin().await?;
     let o = orders::locked(&mut tx, u, oid).await?;
     if o.status != "out_for_delivery" || o.courier_id.as_deref() != Some(&u.id) {
@@ -170,7 +173,7 @@ async fn store_location(s: &App, u: &User, oid: &str, v: Position) -> Result<Pos
         ));
     }
     let timestamp = now();
-    sqlx::query("INSERT INTO delivery_locations(order_id,courier_id,lat,lng,reported_at,heading,speed,observed_at) VALUES(?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE courier_id=VALUES(courier_id),lat=VALUES(lat),lng=VALUES(lng),reported_at=VALUES(reported_at),heading=VALUES(heading),speed=VALUES(speed),observed_at=VALUES(observed_at)").bind(oid).bind(&u.id).bind(v.lat).bind(v.lng).bind(timestamp).bind(v.heading).bind(v.speed).bind(v.observed_at).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO delivery_locations(order_id,courier_id,lat,lng,reported_at,heading,speed,observed_at) VALUES(?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE courier_id=VALUES(courier_id),lat=VALUES(lat),lng=VALUES(lng),reported_at=VALUES(reported_at),heading=VALUES(heading),speed=VALUES(speed),observed_at=VALUES(observed_at)").bind(oid).bind(&u.id).bind(v.lat).bind(v.lng).bind(timestamp).bind(v.heading).bind(v.speed).bind(observed_at).execute(&mut *tx).await?;
     tx.commit().await?;
     let _ = s.events.send((
         oid.to_owned(),
@@ -180,7 +183,7 @@ async fn store_location(s: &App, u: &User, oid: &str, v: Position) -> Result<Pos
             reported_at: timestamp,
             heading: v.heading,
             speed: v.speed,
-            observed_at: v.observed_at,
+            observed_at: Some(observed_at),
         }),
     ));
     Ok(PositionResult {

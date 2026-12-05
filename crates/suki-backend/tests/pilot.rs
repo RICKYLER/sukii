@@ -1476,12 +1476,60 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .0,
         403
     );
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &format!("{path}/location"),
+            &courier,
+            json!({"lat":7.05,"lng":125.59})
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &format!("{path}/location"),
+            &courier,
+            json!({"lat":7.05,"lng":125.59,"observed_at":now()-31})
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &format!("{path}/location"),
+            &courier,
+            json!({"lat":7.05,"lng":125.59,"observed_at":now()+6})
+        )
+        .await
+        .0,
+        400
+    );
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &format!("{path}/location"),
+            &courier,
+            json!({"lat":7.05,"lng":125.59,"observed_at":"not-a-timestamp"})
+        )
+        .await
+        .0,
+        422
+    );
     ok(
         &app,
         "PUT",
         &format!("{path}/location"),
         &courier,
-        json!({"lat":7.05,"lng":125.59}),
+        json!({"lat":7.05,"lng":125.59,"observed_at":now()}),
     )
     .await;
     assert_eq!(
@@ -1490,7 +1538,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
             "PUT",
             &format!("{path}/location"),
             &courier,
-            json!({"lat":7.05,"lng":125.59})
+            json!({"lat":7.05,"lng":125.59,"observed_at":now()})
         )
         .await
         .0,
@@ -2222,6 +2270,40 @@ async fn marketplace_workflow(
     };
     assert!(track(stranger).await.is_err());
     assert!(track(vendor).await.is_err());
+    let (mut missing_timestamp, _) = track(rider).await.unwrap();
+    missing_timestamp
+        .send(Message::Text(
+            json!({"lat":7.05,"lng":125.59}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Some(Ok(frame)) = missing_timestamp.next().await {
+            if matches!(frame, Message::Close(_)) {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("tracking stream rejects missing observation timestamps");
+    let (mut malformed_timestamp, _) = track(rider).await.unwrap();
+    malformed_timestamp
+        .send(Message::Text(
+            json!({"lat":7.05,"lng":125.59,"observed_at":"not-a-timestamp"})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Some(Ok(frame)) = malformed_timestamp.next().await {
+            if matches!(frame, Message::Close(_)) {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("tracking stream rejects malformed observation timestamps");
     let (mut forbidden_sender, _) = track(customer).await.unwrap();
     forbidden_sender
         .send(Message::Text(
@@ -2242,6 +2324,27 @@ async fn marketplace_workflow(
     .expect("customer cannot publish location");
     let (mut tracking_customer, _) = track(customer).await.unwrap();
     let (mut tracking_rider, _) = track(rider).await.unwrap();
+    for observed_at in [now() - 31, now() + 6] {
+        tracking_rider
+            .send(Message::Text(
+                json!({"lat":7.05,"lng":125.59,"observed_at":observed_at})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        let rejection = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while let Some(Ok(frame)) = tracking_rider.next().await {
+                if let Message::Text(text) = frame {
+                    return serde_json::from_str::<Value>(&text).unwrap();
+                }
+            }
+            panic!("Expected stale or future timestamp rejection")
+        })
+        .await
+        .unwrap();
+        assert!(rejection["error"].is_string());
+    }
     tracking_rider
         .send(Message::Text(
             json!({"lat":7.05,"lng":125.59,"heading":360,"observed_at":now()})
