@@ -1170,11 +1170,29 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     let admin_detail = ok(&app, "GET", &path, &admin, Value::Null).await;
     assert_eq!(admin_detail["order"]["id"], oid);
     let customer_orders = ok(&app, "GET", "/api/orders", &customer, Value::Null).await;
-    assert!(customer_orders.as_array().unwrap().iter().any(|order| order["id"] == oid));
+    assert!(
+        customer_orders
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|order| order["id"] == oid)
+    );
     let other_orders = ok(&app, "GET", "/api/orders", &other, Value::Null).await;
-    assert!(!other_orders.as_array().unwrap().iter().any(|order| order["id"] == oid));
+    assert!(
+        !other_orders
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|order| order["id"] == oid)
+    );
     let admin_orders = ok(&app, "GET", "/api/orders", &admin, Value::Null).await;
-    assert!(admin_orders.as_array().unwrap().iter().any(|order| order["id"] == oid));
+    assert!(
+        admin_orders
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|order| order["id"] == oid)
+    );
     ok(
         &app,
         "PUT",
@@ -1470,16 +1488,28 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     // one succeeds and the stale competing transition receives a conflict.
     let transition_path = format!("{path}/status");
     let (first_transition, second_transition) = tokio::join!(
-        call(&app, "PATCH", &transition_path, &courier, json!({"status":"out_for_delivery"})),
+        call(
+            &app,
+            "PATCH",
+            &transition_path,
+            &courier,
+            json!({"status":"out_for_delivery"})
+        ),
         call(&app, "PATCH", &transition_path, &courier, json!({"status":"out_for_delivery"})),
     );
     let transition_statuses = [first_transition.0, second_transition.0];
     assert_eq!(
-        transition_statuses.iter().filter(|status| status.is_success()).count(),
+        transition_statuses
+            .iter()
+            .filter(|status| status.is_success())
+            .count(),
         1
     );
     assert_eq!(
-        transition_statuses.iter().filter(|status| **status == StatusCode::CONFLICT).count(),
+        transition_statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CONFLICT)
+            .count(),
         1
     );
     assert_eq!(
