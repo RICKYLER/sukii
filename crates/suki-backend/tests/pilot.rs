@@ -118,6 +118,37 @@ async fn device_sessions(
         900
     );
 
+    // A correctly signed but expired access token must not authenticate.
+    let issued = now() - 901;
+    let expired_claims = json!({
+        "iss": "suki",
+        "aud": "suki-api",
+        "sub": claims["sub"],
+        "sid": claims["sid"],
+        "jti": id(),
+        "iat": issued,
+        "exp": issued + 900
+    });
+    let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&expired_claims).unwrap());
+    let message = format!(
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{encoded}"
+    );
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &[0x21; 32]);
+    let signature = ring::hmac::sign(&key, message.as_bytes());
+    let expired_token = format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature));
+    assert_eq!(
+        call(
+            app,
+            "GET",
+            "/api/auth/me",
+            &format!("suki_session={expired_token}"),
+            Value::Null
+        )
+        .await
+        .0,
+        401
+    );
+
     let refresh_only = |cookie: &str| {
         cookie
             .split(';')
