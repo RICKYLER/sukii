@@ -323,7 +323,10 @@ mod tests {
         for _ in 0..300 {
             assert!(limiter.api(first).is_ok());
         }
-        assert_eq!(limiter.api(first).unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            limiter.api(first).unwrap_err().0,
+            StatusCode::TOO_MANY_REQUESTS
+        );
         assert!(limiter.api(second).is_ok());
     }
 
