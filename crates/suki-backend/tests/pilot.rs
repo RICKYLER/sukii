@@ -1670,7 +1670,10 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     );
     let refund_statuses = [first_refund.0, second_refund.0];
     assert_eq!(
-        refund_statuses.iter().filter(|status| status.is_success()).count(),
+        refund_statuses
+            .iter()
+            .filter(|status| status.is_success())
+            .count(),
         1
     );
     assert_eq!(
@@ -1692,12 +1695,11 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .0,
         StatusCode::CONFLICT
     );
-    let processed_refunds: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM refunds WHERE id=? AND status='processed'",
-    )
-    .bind(rid)
-    .fetch_one(&db)
-    .await?;
+    let processed_refunds: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM refunds WHERE id=? AND status='processed'")
+            .bind(rid)
+            .fetch_one(&db)
+            .await?;
     assert_eq!(processed_refunds, 1);
     ok(
         &app,
