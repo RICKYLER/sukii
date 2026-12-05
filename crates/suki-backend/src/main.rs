@@ -45,10 +45,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let s = Arc::new(AppState {
         db,
-        rate_limits: Arc::new(
-            suki_api::limits::RateLimits::from_env()
-                .map_err(|_| "TRUSTED_PROXY_IPS must be a comma-separated list of proxy IP addresses")?,
-        ),
+        rate_limits: Arc::new(suki_api::limits::RateLimits::from_env().map_err(
+            |_| "TRUSTED_PROXY_IPS must be a comma-separated list of proxy IP addresses",
+        )?),
         session_key,
         admin_emails,
         integrity_key,
