@@ -63,6 +63,7 @@ pub enum Live {
 
 type EventStream = Pin<Box<dyn Stream<Item = Live>>>;
 
+#[cfg(any(test, all(not(target_arch = "wasm32"), not(debug_assertions))))]
 const fn valid_release_api_origin(value: &str) -> bool {
     let bytes = value.as_bytes();
     let prefix = b"https://";
@@ -151,35 +152,6 @@ const RELEASE_API_URL: &str = match option_env!("SUKI_API_URL") {
     Some(url) if valid_release_api_origin(url) => url,
     _ => panic!("release builds require SUKI_API_URL as a valid HTTPS API origin"),
 };
-
-#[cfg(test)]
-mod api_url_tests {
-    use super::valid_release_api_origin;
-
-    #[test]
-    fn accepts_https_origins_with_optional_port_or_trailing_slash() {
-        assert!(valid_release_api_origin("https://api.suki.example"));
-        assert!(valid_release_api_origin("https://api.suki.example:8443/"));
-    }
-
-    #[test]
-    fn rejects_missing_insecure_or_malformed_origins() {
-        for value in [
-            "",
-            "http://api.suki.example",
-            "https://",
-            "https://api.suki.example/path",
-            "https://user@api.suki.example",
-            "https://api..suki.example",
-            "https://api.suki.example:0",
-            "https://api.suki.example:70000",
-            "https://api.suki.example:",
-            "https://api.suki.example?debug=1",
-        ] {
-            assert!(!valid_release_api_origin(value), "accepted {value}");
-        }
-    }
-}
 
 impl Api {
     pub fn new() -> Result<Self, String> {
@@ -931,3 +903,33 @@ pub async fn delay(milliseconds: u32) {
             .await;
     }
 }
+
+#[cfg(test)]
+mod api_url_tests {
+    use super::valid_release_api_origin;
+
+    #[test]
+    fn accepts_https_origins_with_optional_port_or_trailing_slash() {
+        assert!(valid_release_api_origin("https://api.suki.example"));
+        assert!(valid_release_api_origin("https://api.suki.example:8443/"));
+    }
+
+    #[test]
+    fn rejects_missing_insecure_or_malformed_origins() {
+        for value in [
+            "",
+            "http://api.suki.example",
+            "https://",
+            "https://api.suki.example/path",
+            "https://user@api.suki.example",
+            "https://api..suki.example",
+            "https://api.suki.example:0",
+            "https://api.suki.example:70000",
+            "https://api.suki.example:",
+            "https://api.suki.example?debug=1",
+        ] {
+            assert!(!valid_release_api_origin(value), "accepted {value}");
+        }
+    }
+}
+
