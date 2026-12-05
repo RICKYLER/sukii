@@ -1271,14 +1271,48 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .0,
         400
     );
-    ok(
-        &app,
-        "POST",
-        &verify,
-        &admin,
-        json!({"approved":true,"received_amount_centavos":54432}),
-    )
-    .await;
+    // The verification DTO rejects client-supplied fields that could
+    // otherwise be mistaken for privileged approval metadata.
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &verify,
+            &admin,
+            json!({
+                "approved":true,
+                "received_amount_centavos":54432,
+                "verified_by":"forged-admin"
+            })
+        )
+        .await
+        .0,
+        422
+    );
+
+    // Two administrators racing to verify the same payment must produce
+    // exactly one committed state transition.
+    let (first, second) = tokio::join!(
+        call(
+            &app,
+            "POST",
+            &verify,
+            &admin,
+            json!({"approved":true,"received_amount_centavos":54432})
+        ),
+        call(
+            &app,
+            "POST",
+            &verify,
+            &admin,
+            json!({"approved":true,"received_amount_centavos":54432})
+        )
+    );
+    let statuses = [first.0, second.0];
+    assert_eq!(statuses.iter().filter(|status| status.is_success()).count(), 1);
+    assert_eq!(statuses.iter().filter(|status| **status == StatusCode::CONFLICT).count(), 1);
+
+    // Replaying an approval after the successful concurrent request is rejected.
     assert_eq!(
         call(
             &app,
@@ -1289,7 +1323,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         )
         .await
         .0,
-        409
+        StatusCode::CONFLICT
     );
     ok(
         &app,
