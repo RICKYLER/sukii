@@ -932,4 +932,3 @@ mod api_url_tests {
         }
     }
 }
-
