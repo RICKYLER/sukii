@@ -1245,6 +1245,20 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .0,
         403
     );
+    for actor in [&customer, &vendor, &courier] {
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                &verify,
+                actor,
+                json!({"approved":true,"received_amount_centavos":54432}),
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
     assert_eq!(
         call(
             &app,
@@ -1285,6 +1299,19 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         json!({"courier_id":courier_id}),
     )
     .await;
+    // Assignment does not grant couriers permission to verify GCash evidence.
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &verify,
+            &courier,
+            json!({"approved":true,"received_amount_centavos":54432}),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     ok(
         &app,
         "PATCH",
@@ -1699,7 +1726,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         [&customer, &vendor, &courier, &admin, &vendor2],
         &courier_id,
     )
-    .await;
+    .await?;
 
     ok(
         &app,
@@ -1742,7 +1769,7 @@ async fn marketplace_workflow(
     address: std::net::SocketAddr,
     [customer, vendor, rider, admin, stranger]: [&str; 5],
     rider_id: &str,
-) {
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::{
         connect_async,
@@ -2411,6 +2438,24 @@ async fn marketplace_workflow(
         json!({"reference":"VENDOR-COD-001"}),
     )
     .await;
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            &format!("{path}/vendor-settlement"),
+            rider,
+            json!({"reference":"VENDOR-COD-002"}),
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let settlement_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM vendor_settlements WHERE order_id=?")
+            .bind(order["id"].as_str().ok_or("order response missing id")?)
+            .fetch_one(&state.db)
+            .await?;
+    assert_eq!(settlement_count, 1);
     ok(app, "PATCH", &status, rider, json!({"status":"completed"})).await;
     let delivered = ok(app, "GET", &path, customer, Value::Null).await;
     assert_eq!(delivered["snapshot"], order["snapshot"]);
@@ -2662,4 +2707,5 @@ async fn marketplace_workflow(
     if state.media_dir.exists() {
         tokio::fs::remove_dir_all(&state.media_dir).await.unwrap();
     }
+    Ok(())
 }

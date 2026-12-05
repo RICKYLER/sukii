@@ -103,6 +103,7 @@ pub async fn verify(
 ) -> Result<Json<StatusResult>> {
     // GCash approval is a financial control and must be performed by an allowlisted admin.
     // Couriers may collect COD cash, but cannot verify customer-submitted GCash evidence.
+    // GCash evidence verification is an admin-only financial control; couriers collect COD only.
     u.require(&["admin"])?;
     let oid: String = sqlx::query_scalar("SELECT order_id FROM payments WHERE id=?")
         .bind(&pid)
@@ -111,7 +112,7 @@ pub async fn verify(
         .ok_or(ApiError::bad("Payment not found"))?;
     let mut tx = s.db.begin().await?;
     let o = orders::locked(&mut tx, &u, &oid).await?;
-    if o.is_cod() || u.role == "courier" && o.vendor_id.is_none() {
+    if o.is_cod() {
         return Err(ApiError::forbidden());
     }
     let p: Payment = sqlx::query_as("SELECT * FROM payments WHERE id=? FOR UPDATE")
@@ -317,6 +318,16 @@ pub async fn settle_vendor(
     {
         return Err(ApiError::conflict(
             "Only delivered and paid marketplace orders can be settled",
+        ));
+    }
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT order_id FROM vendor_settlements WHERE order_id=?")
+            .bind(&oid)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if existing.is_some() {
+        return Err(ApiError::conflict(
+            "Vendor settlement has already been recorded",
         ));
     }
     let amount = o
