@@ -1636,26 +1636,69 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     let detail = ok(&app, "GET", &path, &admin, Value::Null).await;
     assert_eq!(detail["refunds"][0][1], 3000);
     let rid = detail["refunds"][0][0].as_str().unwrap();
-    ok(
-        &app,
-        "POST",
-        &format!("/api/refunds/{rid}/process"),
-        &admin,
-        json!({"reference":"SYNTHETIC-REFUND-42"}),
-    )
-    .await;
+    let refund_path = format!("/api/refunds/{rid}/process");
+    for actor in [&customer, &vendor, &courier] {
+        assert_eq!(
+            call(
+                &app,
+                "POST",
+                &refund_path,
+                actor,
+                json!({"reference":"SYNTHETIC-REFUND-42"})
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    // Two administrators racing to process one refund must commit exactly once.
+    let (first_refund, second_refund) = tokio::join!(
+        call(
+            &app,
+            "POST",
+            &refund_path,
+            &admin,
+            json!({"reference":"SYNTHETIC-REFUND-42"})
+        ),
+        call(
+            &app,
+            "POST",
+            &refund_path,
+            &admin,
+            json!({"reference":"SYNTHETIC-REFUND-42"})
+        )
+    );
+    let refund_statuses = [first_refund.0, second_refund.0];
+    assert_eq!(
+        refund_statuses.iter().filter(|status| status.is_success()).count(),
+        1
+    );
+    assert_eq!(
+        refund_statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CONFLICT)
+            .count(),
+        1
+    );
     assert_eq!(
         call(
             &app,
             "POST",
-            &format!("/api/refunds/{rid}/process"),
+            &refund_path,
             &admin,
             json!({"reference":"SYNTHETIC-REFUND-42"})
         )
         .await
         .0,
-        409
+        StatusCode::CONFLICT
     );
+    let processed_refunds: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM refunds WHERE id=? AND status='processed'",
+    )
+    .bind(rid)
+    .fetch_one(&db)
+    .await?;
+    assert_eq!(processed_refunds, 1);
     ok(
         &app,
         "PATCH",
@@ -2630,19 +2673,58 @@ async fn marketplace_workflow(
             .0,
         409
     );
-    ok(
-        app,
-        "POST",
-        &format!("{path}/vendor-settlement"),
-        rider,
-        json!({"reference":"VENDOR-COD-001"}),
-    )
-    .await;
+    let settlement_path = format!("{path}/vendor-settlement");
+    for actor in [customer, vendor, admin] {
+        assert_eq!(
+            call(
+                app,
+                "POST",
+                &settlement_path,
+                actor,
+                json!({"reference":"VENDOR-COD-001"}),
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+    // Competing settlement submissions must produce exactly one ledger entry.
+    let (first_settlement, second_settlement) = tokio::join!(
+        call(
+            app,
+            "POST",
+            &settlement_path,
+            rider,
+            json!({"reference":"VENDOR-COD-001"}),
+        ),
+        call(
+            app,
+            "POST",
+            &settlement_path,
+            rider,
+            json!({"reference":"VENDOR-COD-001"}),
+        )
+    );
+    let settlement_statuses = [first_settlement.0, second_settlement.0];
+    assert_eq!(
+        settlement_statuses
+            .iter()
+            .filter(|status| status.is_success())
+            .count(),
+        1
+    );
+    assert_eq!(
+        settlement_statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CONFLICT)
+            .count(),
+        1
+    );
     assert_eq!(
         call(
             app,
             "POST",
-            &format!("{path}/vendor-settlement"),
+            &settlement_path,
             rider,
             json!({"reference":"VENDOR-COD-002"}),
         )
