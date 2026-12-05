@@ -317,6 +317,16 @@ pub async fn settle_vendor(
             "Only delivered and paid marketplace orders can be settled",
         ));
     }
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT order_id FROM vendor_settlements WHERE order_id=?")
+            .bind(&oid)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if existing.is_some() {
+        return Err(ApiError::conflict(
+            "Vendor settlement has already been recorded",
+        ));
+    }
     let amount = o
         .final_goods_centavos
         .ok_or(ApiError::conflict("Reconcile goods before settling"))?;
