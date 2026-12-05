@@ -109,6 +109,9 @@ const fn valid_release_api_origin(value: &str) -> bool {
     if host_end == 0 || authority[host_end - 1] == b'.' || authority[host_end - 1] == b'-' {
         return false;
     }
+    if host_end < authority.len() && port_start == authority.len() {
+        return false;
+    }
     if port_start < authority.len() {
         let mut port = 0_u32;
         let mut digit = port_start;
@@ -170,6 +173,7 @@ mod api_url_tests {
             "https://api..suki.example",
             "https://api.suki.example:0",
             "https://api.suki.example:70000",
+            "https://api.suki.example:",
             "https://api.suki.example?debug=1",
         ] {
             assert!(!valid_release_api_origin(value), "accepted {value}");
