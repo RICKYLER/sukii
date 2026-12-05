@@ -1495,7 +1495,13 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
             &courier,
             json!({"status":"out_for_delivery"})
         ),
-        call(&app, "PATCH", &transition_path, &courier, json!({"status":"out_for_delivery"})),
+        call(
+            &app,
+            "PATCH",
+            &transition_path,
+            &courier,
+            json!({"status":"out_for_delivery"})
+        ),
     );
     let transition_statuses = [first_transition.0, second_transition.0];
     assert_eq!(
