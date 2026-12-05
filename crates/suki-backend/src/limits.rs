@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     net::{IpAddr, SocketAddr},
     sync::Mutex,
     time::{Duration, Instant},
@@ -16,9 +16,54 @@ const WINDOW: Duration = Duration::from_secs(60);
 const MAX_KEYS: usize = 10_000;
 
 #[derive(Default)]
-pub struct RateLimits(Mutex<HashMap<String, VecDeque<Instant>>>);
+pub struct RateLimits {
+    windows: Mutex<HashMap<String, VecDeque<Instant>>>,
+    trusted_proxies: HashSet<IpAddr>,
+}
 
 impl RateLimits {
+    pub fn from_env() -> std::result::Result<Self, &'static str> {
+        let value = std::env::var("TRUSTED_PROXY_IPS").unwrap_or_default();
+        Self::with_trusted_proxies(&value)
+    }
+
+    fn with_trusted_proxies(value: &str) -> std::result::Result<Self, &'static str> {
+        let trusted_proxies = value
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::parse::<IpAddr>)
+            .collect::<std::result::Result<HashSet<_>, _>>()
+            .map_err(|_| "TRUSTED_PROXY_IPS must contain comma-separated IP addresses")?;
+        Ok(Self {
+            windows: Mutex::new(HashMap::new()),
+            trusted_proxies,
+        })
+    }
+
+    fn client_ip(&self, peer: SocketAddr, headers: &axum::http::HeaderMap) -> Result<IpAddr> {
+        let peer_ip = peer.ip();
+        if !self.trusted_proxies.contains(&peer_ip) {
+            return Ok(peer_ip);
+        }
+
+        let mut values = headers.get_all("x-real-ip").iter();
+        let value = values
+            .next()
+            .and_then(|header| header.to_str().ok())
+            .and_then(|value| value.parse::<IpAddr>().ok())
+            .ok_or(ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Trusted proxy client address unavailable".into(),
+            ))?;
+        if values.next().is_some() {
+            return Err(ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Ambiguous trusted proxy client address".into(),
+            ));
+        }
+        Ok(value)
+    }
     pub fn api(&self, ip: IpAddr) -> Result<()> {
         self.check(format!("api:{ip}"), 300)
     }
@@ -40,7 +85,7 @@ impl RateLimits {
     }
 
     fn check(&self, key: String, limit: usize) -> Result<()> {
-        let mut windows = self.0.lock().map_err(|_| {
+        let mut windows = self.windows.lock().map_err(|_| {
             ApiError(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Rate limiter unavailable".into(),
@@ -141,10 +186,14 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
     let result = async {
         // Apply a broad per-peer ceiling to every API route. The peer address
         // comes from the accepted socket, never from client-controlled proxy headers.
-        let peer_ip = req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|peer| peer.0.ip());
+        let peer_ip = if path.starts_with("/api/") {
+            req.extensions()
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|peer| s.rate_limits.client_ip(peer.0, req.headers()))
+                .transpose()?
+        } else {
+            None
+        };
         if path.starts_with("/api/")
             && let Some(ip) = peer_ip
         {
@@ -203,6 +252,80 @@ mod tests {
             limiter.api(first).unwrap_err().0,
             StatusCode::TOO_MANY_REQUESTS
         );
+        assert!(limiter.api(second).is_ok());
+    }
+
+    #[test]
+    fn trusted_proxy_uses_real_ip_only_for_configured_peer() {
+        use axum::http::{HeaderMap, HeaderValue};
+
+        let proxy: SocketAddr = "192.0.2.1:8080".parse().unwrap();
+        let client: IpAddr = "198.51.100.42".parse().unwrap();
+        let limiter = RateLimits::with_trusted_proxies("192.0.2.1").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", HeaderValue::from_static("198.51.100.42"));
+        assert_eq!(limiter.client_ip(proxy, &headers).unwrap(), client);
+
+        let untrusted: SocketAddr = "203.0.113.7:8080".parse().unwrap();
+        headers.insert("x-real-ip", HeaderValue::from_static("203.0.113.99"));
+        assert_eq!(
+            limiter.client_ip(untrusted, &headers).unwrap(),
+            untrusted.ip()
+        );
+    }
+
+    #[test]
+    fn trusted_proxy_rejects_missing_malformed_or_duplicate_real_ip() {
+        use axum::http::{HeaderMap, HeaderValue};
+
+        let proxy: SocketAddr = "192.0.2.1:8080".parse().unwrap();
+        let limiter = RateLimits::with_trusted_proxies("192.0.2.1").unwrap();
+        let headers = HeaderMap::new();
+        assert_eq!(
+            limiter.client_ip(proxy, &headers).unwrap_err().0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", HeaderValue::from_static("not-an-ip"));
+        assert_eq!(
+            limiter.client_ip(proxy, &headers).unwrap_err().0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+
+        headers.append("x-real-ip", HeaderValue::from_static("198.51.100.42"));
+        assert_eq!(
+            limiter.client_ip(proxy, &headers).unwrap_err().0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[test]
+    fn trusted_proxy_configuration_accepts_only_ip_addresses() {
+        assert!(RateLimits::with_trusted_proxies("127.0.0.1,::1").is_ok());
+        assert!(RateLimits::with_trusted_proxies("proxy.internal").is_err());
+        assert!(RateLimits::with_trusted_proxies("192.0.2.0/24").is_err());
+    }
+
+    #[test]
+    fn trusted_proxy_clients_have_independent_api_limits() {
+        use axum::http::{HeaderMap, HeaderValue};
+
+        let proxy: SocketAddr = "192.0.2.1:8080".parse().unwrap();
+        let limiter = RateLimits::with_trusted_proxies("192.0.2.1").unwrap();
+        let first: IpAddr = "198.51.100.10".parse().unwrap();
+        let second: IpAddr = "198.51.100.11".parse().unwrap();
+        let mut headers = HeaderMap::new();
+
+        headers.insert("x-real-ip", HeaderValue::from_static("198.51.100.10"));
+        let first = limiter.client_ip(proxy, &headers).unwrap();
+        headers.insert("x-real-ip", HeaderValue::from_static("198.51.100.11"));
+        let second = limiter.client_ip(proxy, &headers).unwrap();
+
+        for _ in 0..300 {
+            assert!(limiter.api(first).is_ok());
+        }
+        assert_eq!(limiter.api(first).unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
         assert!(limiter.api(second).is_ok());
     }
 
