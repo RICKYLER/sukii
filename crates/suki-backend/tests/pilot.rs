@@ -1232,6 +1232,19 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .0,
         403
     );
+    // A courier must never approve customer-submitted GCash evidence.
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &verify,
+            &courier,
+            json!({"approved":true,"received_amount_centavos":54432})
+        )
+        .await
+        .0,
+        403
+    );
     assert_eq!(
         call(
             &app,
