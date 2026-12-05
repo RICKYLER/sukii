@@ -100,7 +100,7 @@ rustup target add aarch64-apple-ios-sim
 dx build --platform ios --target aarch64-apple-ios-sim --features mobile --locked
 ```
 
-For native builds, `SUKI_API_URL` is the API origin without a path. Set `SUKI_APP_ORIGIN` at build time only if the server uses a different `APP_ORIGIN` for WebSocket validation. Use HTTPS and secure cookies for a device. Device localhost refers to the device itself.
+For native development builds, `SUKI_API_URL` is the API origin without a path; when omitted, debug builds use `http://localhost:8080`. **Release builds require `SUKI_API_URL` at compile time and reject missing, non-HTTPS, malformed, or path-bearing values.** Set it to the deployed HTTPS API origin before building a release. For example, run `export SUKI_API_URL=https://api.your-suki-host.example` and then `dx build --platform android --target aarch64-linux-android --features mobile --release --locked`. Set `SUKI_APP_ORIGIN` at build time only if the server uses a different `APP_ORIGIN` for WebSocket validation. Device localhost refers to the device itself.
 
 ## Browser development preview
 
