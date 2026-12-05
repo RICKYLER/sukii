@@ -51,6 +51,18 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Required check — workspace tests
         run: cargo test --workspace --locked
+      - name: Verify release API URL fails closed
+        shell: bash
+        run: |
+          if env -u SUKI_API_URL cargo check --release --locked -p suki-mobile; then
+            echo "Release build unexpectedly accepted a missing SUKI_API_URL"
+            exit 1
+          fi
+          if SUKI_API_URL=http://api.suki.example cargo check --release --locked -p suki-mobile; then
+            echo "Release build unexpectedly accepted an insecure SUKI_API_URL"
+            exit 1
+          fi
+          SUKI_API_URL=https://api.suki.example cargo check --release --locked -p suki-mobile
 
   native:
     name: ${{ matrix.platform }} build

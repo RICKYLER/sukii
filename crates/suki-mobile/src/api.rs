@@ -63,6 +63,96 @@ pub enum Live {
 
 type EventStream = Pin<Box<dyn Stream<Item = Live>>>;
 
+#[cfg(any(test, all(not(target_arch = "wasm32"), not(debug_assertions))))]
+const fn valid_release_api_origin(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let prefix = b"https://";
+    if bytes.len() <= prefix.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < prefix.len() {
+        if bytes[index] != prefix[index] {
+            return false;
+        }
+        index += 1;
+    }
+
+    let start = index;
+    while index < bytes.len() && bytes[index] != b'/' {
+        let byte = bytes[index];
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':')) {
+            return false;
+        }
+        index += 1;
+    }
+    if index < bytes.len() && (index + 1 != bytes.len() || bytes[index] != b'/') {
+        return false;
+    }
+
+    let authority_len = index - start;
+    if authority_len == 0 || bytes[start] == b'.' || bytes[start] == b'-' {
+        return false;
+    }
+    let mut host_end = authority_len;
+    let mut port_start = authority_len;
+    let mut cursor = 0;
+    while cursor < authority_len {
+        if bytes[start + cursor] == b':' {
+            if port_start != authority_len {
+                return false;
+            }
+            host_end = cursor;
+            port_start = cursor + 1;
+        }
+        cursor += 1;
+    }
+    if host_end == 0 || bytes[start + host_end - 1] == b'.' || bytes[start + host_end - 1] == b'-' {
+        return false;
+    }
+    if host_end < authority_len && port_start == authority_len {
+        return false;
+    }
+    if port_start < authority_len {
+        let mut port = 0_u32;
+        let mut digit = port_start;
+        if digit == authority_len {
+            return false;
+        }
+        while digit < authority_len {
+            let byte = bytes[start + digit];
+            if !byte.is_ascii_digit() {
+                return false;
+            }
+            port = port * 10 + (byte - b'0') as u32;
+            if port > 65535 {
+                return false;
+            }
+            digit += 1;
+        }
+        if port == 0 {
+            return false;
+        }
+    }
+    let mut previous_dot = false;
+    let mut host_index = 0;
+    while host_index < host_end {
+        let byte = bytes[start + host_index];
+        if byte == b'.' && previous_dot {
+            return false;
+        }
+        previous_dot = byte == b'.';
+        host_index += 1;
+    }
+    true
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(debug_assertions)))]
+const RELEASE_API_URL: &str = match option_env!("SUKI_API_URL") {
+    Some(url) if valid_release_api_origin(url) => url,
+    _ => panic!("release builds require SUKI_API_URL as a valid HTTPS API origin"),
+};
+
 impl Api {
     pub fn new() -> Result<Self, String> {
         #[cfg(target_arch = "wasm32")]
@@ -71,8 +161,10 @@ impl Api {
             .location()
             .origin()
             .map_err(|_| "Missing preview origin")?;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), debug_assertions))]
         let base = option_env!("SUKI_API_URL").unwrap_or("http://localhost:8080");
+        #[cfg(all(not(target_arch = "wasm32"), not(debug_assertions)))]
+        let base = RELEASE_API_URL;
         #[cfg(target_arch = "wasm32")]
         let base = base.as_str();
         let origin = Url::parse(base).map_err(|_| "Invalid Suki API URL")?;
@@ -809,5 +901,34 @@ pub async fn delay(milliseconds: u32) {
                 tokio::time::sleep(std::time::Duration::from_millis(milliseconds.into())).await;
             })
             .await;
+    }
+}
+
+#[cfg(test)]
+mod api_url_tests {
+    use super::valid_release_api_origin;
+
+    #[test]
+    fn accepts_https_origins_with_optional_port_or_trailing_slash() {
+        assert!(valid_release_api_origin("https://api.suki.example"));
+        assert!(valid_release_api_origin("https://api.suki.example:8443/"));
+    }
+
+    #[test]
+    fn rejects_missing_insecure_or_malformed_origins() {
+        for value in [
+            "",
+            "http://api.suki.example",
+            "https://",
+            "https://api.suki.example/path",
+            "https://user@api.suki.example",
+            "https://api..suki.example",
+            "https://api.suki.example:0",
+            "https://api.suki.example:70000",
+            "https://api.suki.example:",
+            "https://api.suki.example?debug=1",
+        ] {
+            assert!(!valid_release_api_origin(value), "accepted {value}");
+        }
     }
 }
