@@ -313,8 +313,6 @@ mod tests {
 
         let proxy: SocketAddr = "192.0.2.1:8080".parse().unwrap();
         let limiter = RateLimits::with_trusted_proxies("192.0.2.1").unwrap();
-        let first: IpAddr = "198.51.100.10".parse().unwrap();
-        let second: IpAddr = "198.51.100.11".parse().unwrap();
         let mut headers = HeaderMap::new();
 
         headers.insert("x-real-ip", HeaderValue::from_static("198.51.100.10"));
@@ -340,7 +338,7 @@ mod tests {
             StatusCode::TOO_MANY_REQUESTS
         );
         assert!(limiter.check("b".into(), 5).is_ok());
-        let mut windows = limiter.0.lock().unwrap();
+        let mut windows = limiter.windows.lock().unwrap();
         windows.get_mut("a").unwrap().clear();
         windows
             .get_mut("a")
