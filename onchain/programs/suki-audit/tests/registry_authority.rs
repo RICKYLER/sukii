@@ -42,7 +42,13 @@ fn initialized_registry_account(
 }
 
 fn program_test() -> ProgramTest {
-    ProgramTest::new("suki_audit", ID, processor!(suki_audit::entry))
+    ProgramTest::new(
+        "suki_audit",
+        ID,
+        processor!(|program_id, accounts, instruction_data| {
+            suki_audit::entry(program_id, accounts, instruction_data)
+        }),
+    )
 }
 
 fn initialize_instruction(app_id: [u8; 32], authority: solana_sdk::pubkey::Pubkey) -> Instruction {
