@@ -49,7 +49,7 @@ Only a transaction signed by that public key can create a registry PDA. The init
 For local Anchor commands, explicitly select the dedicated keypair without changing or committing the key file:
 
 ```sh
-ANCHOR_WALLET="$HOME/.config/solana/suki-authority.json" anchor test
+cargo test --manifest-path onchain/Cargo.toml -p suki-audit
 ANCHOR_WALLET="$HOME/.config/solana/suki-authority.json" anchor deploy
 ```
 
@@ -70,7 +70,6 @@ Prerequisites: a compatible Solana/Agave CLI, Anchor CLI, and Rust toolchain. Th
    ```sh
    anchor build
    cargo test --manifest-path onchain/Cargo.toml -p suki-audit
-   ANCHOR_WALLET="$HOME/.config/solana/suki-authority.json" anchor test
    ```
 5. Deploy to Devnet only after tests pass and the upgrade authority is independently reviewed:
    ```sh
