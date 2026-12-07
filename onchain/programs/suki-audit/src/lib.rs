@@ -146,7 +146,7 @@ pub struct AnchorBatchArgs {
 pub struct AnchorBatch<'info> {
     #[account(
         mut,
-        seeds = [REGISTRY_SEED, app_id.as_ref()],
+        seeds = [REGISTRY_SEED, args.app_id.as_ref()],
         bump = registry.bump,
         has_one = authority @ AuditError::Unauthorized
     )]
