@@ -1,4 +1,7 @@
-use anchor_lang::{AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas};
+use anchor_lang::{
+    solana_program::{account_info::AccountInfo, entrypoint::ProgramResult, pubkey::Pubkey},
+    AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas,
+};
 use solana_program_test::{processor, ProgramTest, ProgramTestContext};
 use solana_sdk::{
     account::Account,
@@ -41,14 +44,16 @@ fn initialized_registry_account(
     })
 }
 
+fn process_instruction<'a>(
+    program_id: &Pubkey,
+    accounts: &'a [AccountInfo<'a>],
+    instruction_data: &[u8],
+) -> ProgramResult {
+    suki_audit::entry(program_id, accounts, instruction_data)
+}
+
 fn program_test() -> ProgramTest {
-    ProgramTest::new(
-        "suki_audit",
-        ID,
-        processor!(|program_id, accounts, instruction_data| {
-            suki_audit::entry(program_id, accounts, instruction_data)
-        }),
-    )
+    ProgramTest::new("suki_audit", ID, processor!(process_instruction))
 }
 
 fn initialize_instruction(app_id: [u8; 32], authority: solana_sdk::pubkey::Pubkey) -> Instruction {
