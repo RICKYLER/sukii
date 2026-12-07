@@ -5,7 +5,7 @@ use solana_sdk::{
     instruction::Instruction,
     rent::Rent,
     signature::{Keypair, Signer},
-    system_program,
+    system_instruction, system_program,
     transaction::Transaction,
 };
 use std::error::Error;
@@ -80,6 +80,40 @@ async fn submit(
         blockhash,
     );
     context.banks_client.process_transaction(transaction).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires SUKI_AUTHORITY_KEYPAIR pointing to the local initializer keypair"]
+async fn configured_initializer_can_initialize_registry_only_once() -> Result<(), Box<dyn Error>> {
+    let path = std::env::var("SUKI_AUTHORITY_KEYPAIR")?;
+    let authority = solana_sdk::signature::read_keypair_file(path)?;
+    assert_eq!(authority.pubkey(), INITIAL_AUTHORITY);
+
+    let mut context = program_test().start_with_context().await;
+    let funding = system_instruction::transfer(
+        &context.payer.pubkey(),
+        &authority.pubkey(),
+        1_000_000_000,
+    );
+    submit(&mut context, funding, &[]).await?;
+
+    let app_id = [14; 32];
+    let initialize = initialize_instruction(app_id, authority.pubkey());
+    submit(&mut context, initialize.clone(), &[&authority]).await?;
+
+    let account = context
+        .banks_client
+        .get_account(registry_address(&app_id).0)
+        .await?
+        .ok_or("registry account missing after authorized initialization")?;
+    let mut data = account.data.as_slice();
+    let stored = AuditRegistry::try_deserialize(&mut data)?;
+    assert_eq!(stored.authority, INITIAL_AUTHORITY);
+
+    assert!(submit(&mut context, initialize, &[&authority])
+        .await
+        .is_err());
     Ok(())
 }
 
