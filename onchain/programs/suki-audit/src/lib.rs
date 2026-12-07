@@ -29,16 +29,16 @@ pub mod suki_audit {
         Ok(())
     }
 
-    pub fn anchor_batch(
-        ctx: Context<AnchorBatch>,
-        app_id: [u8; 32],
-        sequence: u64,
-        batch_id: [u8; 32],
-        merkle_root: [u8; 32],
-        previous_root: [u8; 32],
-        event_count: u32,
-        schema_version: u16,
-    ) -> Result<()> {
+    pub fn anchor_batch(ctx: Context<AnchorBatch>, args: AnchorBatchArgs) -> Result<()> {
+        let AnchorBatchArgs {
+            app_id,
+            sequence,
+            batch_id,
+            merkle_root,
+            previous_root,
+            event_count,
+            schema_version,
+        } = args;
         require!(merkle_root != [0; 32], AuditError::ZeroMerkleRoot);
         require!(event_count > 0, AuditError::EmptyBatch);
         require!(
@@ -128,6 +128,17 @@ pub struct InitializeRegistry<'info> {
     #[account(mut, address = INITIAL_AUTHORITY @ AuditError::Unauthorized)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize)]
+pub struct AnchorBatchArgs {
+    pub app_id: [u8; 32],
+    pub sequence: u64,
+    pub batch_id: [u8; 32],
+    pub merkle_root: [u8; 32],
+    pub previous_root: [u8; 32],
+    pub event_count: u32,
+    pub schema_version: u16,
 }
 
 #[derive(Accounts)]
