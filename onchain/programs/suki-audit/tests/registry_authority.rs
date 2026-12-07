@@ -9,23 +9,20 @@ use solana_sdk::{
     transaction::Transaction,
 };
 use std::error::Error;
-use suki_audit::{
-    accounts, instruction, AuditRegistry, INITIAL_AUTHORITY, ID,
-};
+use suki_audit::{accounts, instruction, AuditRegistry, INITIAL_AUTHORITY, ID};
 
 const REGISTRY_SEED: &[u8] = b"suki_audit_registry";
 
-fn registry_address(app_id: &[u8; 32]) -> solana_sdk::pubkey::Pubkey {
-    solana_sdk::pubkey::Pubkey::find_program_address(
-        &[REGISTRY_SEED, app_id],
-        &ID,
-    )
-    .0
+fn registry_address(
+    app_id: &[u8; 32],
+) -> (solana_sdk::pubkey::Pubkey, u8) {
+    solana_sdk::pubkey::Pubkey::find_program_address(&[REGISTRY_SEED, app_id], &ID)
 }
 
 fn initialized_registry_account(
     app_id: [u8; 32],
     authority: solana_sdk::pubkey::Pubkey,
+    bump: u8,
 ) -> Result<Account, Box<dyn Error>> {
     let mut data = Vec::new();
     AuditRegistry {
@@ -33,7 +30,7 @@ fn initialized_registry_account(
         authority,
         next_sequence: 0,
         latest_root: [0; 32],
-        bump: 0,
+        bump,
     }
     .try_serialize(&mut data)?;
 
@@ -54,10 +51,11 @@ fn initialize_instruction(
     app_id: [u8; 32],
     authority: solana_sdk::pubkey::Pubkey,
 ) -> Instruction {
+    let (registry, _) = registry_address(&app_id);
     Instruction {
         program_id: ID,
         accounts: accounts::InitializeRegistry {
-            registry: registry_address(&app_id),
+            registry,
             authority,
             system_program: system_program::ID,
         }
@@ -99,11 +97,11 @@ async fn unauthorized_signer_cannot_initialize_registry() -> Result<(), Box<dyn 
 #[tokio::test]
 async fn existing_registry_cannot_be_initialized_again() -> Result<(), Box<dyn Error>> {
     let app_id = [12; 32];
-    let registry = registry_address(&app_id);
+    let (registry, bump) = registry_address(&app_id);
     let mut test = program_test();
     test.add_account(
         registry,
-        initialized_registry_account(app_id, INITIAL_AUTHORITY)?,
+        initialized_registry_account(app_id, INITIAL_AUTHORITY, bump)?,
     );
     let mut context = test.start_with_context().await;
     let payer = context.payer.pubkey();
@@ -116,14 +114,14 @@ async fn existing_registry_cannot_be_initialized_again() -> Result<(), Box<dyn E
 #[tokio::test]
 async fn only_current_authority_can_rotate_registry_authority() -> Result<(), Box<dyn Error>> {
     let app_id = [13; 32];
-    let registry = registry_address(&app_id);
+    let (registry, bump) = registry_address(&app_id);
     let current_authority = Keypair::new();
     let replacement_authority = Keypair::new();
     let unauthorized_signer = Keypair::new();
     let mut test = program_test();
     test.add_account(
         registry,
-        initialized_registry_account(app_id, current_authority.pubkey())?,
+        initialized_registry_account(app_id, current_authority.pubkey(), bump)?,
     );
     let mut context = test.start_with_context().await;
 
@@ -139,15 +137,9 @@ async fn only_current_authority_can_rotate_registry_authority() -> Result<(), Bo
         }
         .data(),
     };
-    assert!(
-        submit(
-            &mut context,
-            rotation,
-            &[&unauthorized_signer],
-        )
+    assert!(submit(&mut context, rotation, &[&unauthorized_signer])
         .await
-        .is_err()
-    );
+        .is_err());
 
     let rotation = Instruction {
         program_id: ID,
@@ -161,12 +153,7 @@ async fn only_current_authority_can_rotate_registry_authority() -> Result<(), Bo
         }
         .data(),
     };
-    submit(
-        &mut context,
-        rotation,
-        &[&current_authority],
-    )
-    .await?;
+    submit(&mut context, rotation, &[&current_authority]).await?;
 
     let account = context
         .banks_client
