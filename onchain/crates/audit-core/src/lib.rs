@@ -126,7 +126,7 @@ pub fn merkle_proof(commitments: &[Hash], leaf_index: usize) -> Result<Vec<Proof
     let mut proof = Vec::new();
 
     while level.len() > 1 {
-        let sibling_index = if index % 2 == 0 {
+        let sibling_index = if index.is_multiple_of(2) {
             (index + 1).min(level.len() - 1)
         } else {
             index - 1
