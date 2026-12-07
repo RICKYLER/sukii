@@ -9,13 +9,11 @@ use solana_sdk::{
     transaction::Transaction,
 };
 use std::error::Error;
-use suki_audit::{accounts, instruction, AuditRegistry, INITIAL_AUTHORITY, ID};
+use suki_audit::{accounts, instruction, AuditRegistry, ID, INITIAL_AUTHORITY};
 
 const REGISTRY_SEED: &[u8] = b"suki_audit_registry";
 
-fn registry_address(
-    app_id: &[u8; 32],
-) -> (solana_sdk::pubkey::Pubkey, u8) {
+fn registry_address(app_id: &[u8; 32]) -> (solana_sdk::pubkey::Pubkey, u8) {
     solana_sdk::pubkey::Pubkey::find_program_address(&[REGISTRY_SEED, app_id], &ID)
 }
 
@@ -47,10 +45,7 @@ fn program_test() -> ProgramTest {
     ProgramTest::new("suki_audit", ID, processor!(suki_audit::entry))
 }
 
-fn initialize_instruction(
-    app_id: [u8; 32],
-    authority: solana_sdk::pubkey::Pubkey,
-) -> Instruction {
+fn initialize_instruction(app_id: [u8; 32], authority: solana_sdk::pubkey::Pubkey) -> Instruction {
     let (registry, _) = registry_address(&app_id);
     Instruction {
         program_id: ID,
@@ -73,13 +68,12 @@ async fn submit(
     let blockhash = context.last_blockhash;
     let mut signers = vec![&context.payer];
     signers.extend_from_slice(additional_signers);
-    let transaction = Transaction::new_signed_with_payer(
-        &[instruction],
-        Some(&payer),
-        &signers,
-        blockhash,
-    );
-    context.banks_client.process_transaction(transaction).await?;
+    let transaction =
+        Transaction::new_signed_with_payer(&[instruction], Some(&payer), &signers, blockhash);
+    context
+        .banks_client
+        .process_transaction(transaction)
+        .await?;
     Ok(())
 }
 
@@ -91,11 +85,8 @@ async fn configured_initializer_can_initialize_registry_only_once() -> Result<()
     assert_eq!(authority.pubkey(), INITIAL_AUTHORITY);
 
     let mut context = program_test().start_with_context().await;
-    let funding = system_instruction::transfer(
-        &context.payer.pubkey(),
-        &authority.pubkey(),
-        1_000_000_000,
-    );
+    let funding =
+        system_instruction::transfer(&context.payer.pubkey(), &authority.pubkey(), 1_000_000_000);
     submit(&mut context, funding, &[]).await?;
 
     let app_id = [14; 32];
