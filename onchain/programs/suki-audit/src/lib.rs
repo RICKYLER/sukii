@@ -3,8 +3,7 @@ use anchor_lang::prelude::*;
 declare_id!("9y9LBLNuQ9kjCaLEkQqAx8RUFvYDHWwzMTDU3nde4J4H");
 
 /// Only this signer may create a registry PDA for the first time.
-pub const INITIAL_AUTHORITY: Pubkey =
-    pubkey!("7uap5HSogf7jm6zjX2ZBBHuWRe41DkA1tcBVs1bQDMh");
+pub const INITIAL_AUTHORITY: Pubkey = pubkey!("7uap5HSogf7jm6zjX2ZBBHuWRe41DkA1tcBVs1bQDMh");
 
 const REGISTRY_SEED: &[u8] = b"suki_audit_registry";
 const BATCH_SEED: &[u8] = b"suki_audit_batch";
@@ -14,10 +13,7 @@ const MAX_EVENTS_PER_BATCH: u32 = 10_000;
 pub mod suki_audit {
     use super::*;
 
-    pub fn initialize_registry(
-        ctx: Context<InitializeRegistry>,
-        app_id: [u8; 32],
-    ) -> Result<()> {
+    pub fn initialize_registry(ctx: Context<InitializeRegistry>, app_id: [u8; 32]) -> Result<()> {
         let registry = &mut ctx.accounts.registry;
         registry.app_id = app_id;
         registry.authority = ctx.accounts.authority.key();
@@ -98,10 +94,7 @@ pub mod suki_audit {
         Ok(())
     }
 
-    pub fn rotate_authority(
-        ctx: Context<RotateAuthority>,
-        new_authority: Pubkey,
-    ) -> Result<()> {
+    pub fn rotate_authority(ctx: Context<RotateAuthority>, new_authority: Pubkey) -> Result<()> {
         require!(
             new_authority != Pubkey::default(),
             AuditError::InvalidAuthority
