@@ -69,13 +69,17 @@ fn initialize_instruction(
 async fn submit(
     context: &mut ProgramTestContext,
     instruction: Instruction,
-    signers: &[&Keypair],
+    additional_signers: &[&Keypair],
 ) -> Result<(), Box<dyn Error>> {
+    let payer = context.payer.pubkey();
+    let blockhash = context.last_blockhash;
+    let mut signers = vec![&context.payer];
+    signers.extend_from_slice(additional_signers);
     let transaction = Transaction::new_signed_with_payer(
         &[instruction],
-        Some(&context.payer.pubkey()),
-        signers,
-        context.last_blockhash,
+        Some(&payer),
+        &signers,
+        blockhash,
     );
     context.banks_client.process_transaction(transaction).await?;
     Ok(())
@@ -85,10 +89,10 @@ async fn submit(
 async fn unauthorized_signer_cannot_initialize_registry() -> Result<(), Box<dyn Error>> {
     let mut context = program_test().start_with_context().await;
     let app_id = [11; 32];
-    let payer = &context.payer;
-    let instruction = initialize_instruction(app_id, payer.pubkey());
+    let payer = context.payer.pubkey();
+    let instruction = initialize_instruction(app_id, payer);
 
-    assert!(submit(&mut context, instruction, &[payer]).await.is_err());
+    assert!(submit(&mut context, instruction, &[]).await.is_err());
     Ok(())
 }
 
@@ -102,10 +106,10 @@ async fn existing_registry_cannot_be_initialized_again() -> Result<(), Box<dyn E
         initialized_registry_account(app_id, INITIAL_AUTHORITY)?,
     );
     let mut context = test.start_with_context().await;
-    let payer = &context.payer;
-    let instruction = initialize_instruction(app_id, payer.pubkey());
+    let payer = context.payer.pubkey();
+    let instruction = initialize_instruction(app_id, payer);
 
-    assert!(submit(&mut context, instruction, &[payer]).await.is_err());
+    assert!(submit(&mut context, instruction, &[]).await.is_err());
     Ok(())
 }
 
@@ -139,7 +143,7 @@ async fn only_current_authority_can_rotate_registry_authority() -> Result<(), Bo
         submit(
             &mut context,
             rotation,
-            &[&context.payer, &unauthorized_signer],
+            &[&unauthorized_signer],
         )
         .await
         .is_err()
@@ -160,7 +164,7 @@ async fn only_current_authority_can_rotate_registry_authority() -> Result<(), Bo
     submit(
         &mut context,
         rotation,
-        &[&context.payer, &current_authority],
+        &[&current_authority],
     )
     .await?;
 
