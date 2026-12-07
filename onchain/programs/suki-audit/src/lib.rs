@@ -121,7 +121,7 @@ pub struct InitializeRegistry<'info> {
         init,
         payer = authority,
         space = 8 + AuditRegistry::INIT_SPACE,
-        seeds = [REGISTRY_SEED, app_id.as_ref()],
+        seeds = [REGISTRY_SEED, args.app_id.as_ref()],
         bump
     )]
     pub registry: Account<'info, AuditRegistry>,
@@ -142,7 +142,7 @@ pub struct AnchorBatchArgs {
 }
 
 #[derive(Accounts)]
-#[instruction(app_id: [u8; 32], sequence: u64)]
+#[instruction(args: AnchorBatchArgs)]
 pub struct AnchorBatch<'info> {
     #[account(
         mut,
@@ -155,7 +155,7 @@ pub struct AnchorBatch<'info> {
         init,
         payer = authority,
         space = 8 + AuditBatch::INIT_SPACE,
-        seeds = [BATCH_SEED, registry.key().as_ref(), &sequence.to_le_bytes()],
+        seeds = [BATCH_SEED, registry.key().as_ref(), &args.sequence.to_le_bytes()],
         bump
     )]
     pub batch: Account<'info, AuditBatch>,
