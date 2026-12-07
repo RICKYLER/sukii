@@ -130,9 +130,7 @@ async fn device_sessions(
         "exp": issued + 900
     });
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&expired_claims).unwrap());
-    let message = format!(
-        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{encoded}"
-    );
+    let message = format!("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.{encoded}");
     let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &[0x21; 32]);
     let signature = ring::hmac::sign(&key, message.as_bytes());
     let expired_token = format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature));
