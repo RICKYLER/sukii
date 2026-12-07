@@ -44,11 +44,15 @@ fn initialized_registry_account(
     })
 }
 
-fn process_instruction<'a>(
-    program_id: &Pubkey,
-    accounts: &'a [AccountInfo<'a>],
-    instruction_data: &[u8],
+fn process_instruction<'a, 'b, 'c, 'd>(
+    program_id: &'a Pubkey,
+    accounts: &'b [AccountInfo<'c>],
+    instruction_data: &'d [u8],
 ) -> ProgramResult {
+    // Anchor ties the account-slice borrow to the AccountInfo data lifetime.
+    // ProgramTest keeps the account infos valid for this synchronous invocation.
+    // SAFETY: entry() processes the slice synchronously and does not retain it.
+    let accounts: &'c [AccountInfo<'c>] = unsafe { std::mem::transmute(accounts) };
     suki_audit::entry(program_id, accounts, instruction_data)
 }
 
