@@ -35,9 +35,9 @@ if [ ! -d "$ANDROID_NDK_HOME" ]; then
     echo "⚙️ Setting up Android NDK first..."
     "$DIR/scripts/setup-ndk.sh"
 fi
-cd "$DIR/mobile"
+cd "$DIR/crates/suki-mobile"
 if command -v dx &> /dev/null; then
-    dx serve --platform android
+    dx serve --platform android --features mobile
 else
     echo "ℹ️ Dioxus CLI (dx) is not yet installed."
     echo "To install: cargo install dioxus-cli --version 0.7.10 --locked"

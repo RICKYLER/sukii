@@ -7,6 +7,7 @@ pub mod delivery;
 pub mod integrity;
 pub mod limits;
 pub mod media;
+pub mod oauth;
 pub mod orders;
 pub mod payments;
 pub mod protected;
@@ -238,6 +239,10 @@ pub fn router(s: App) -> Router {
         )
         .route("/api/auth/register", post(auth::register))
         .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/forgot-password", post(auth::forgot_password))
+        .route("/api/auth/reset-password", post(auth::reset_password))
+        .route("/api/auth/google", get(oauth::google_start))
+        .route("/api/auth/google/callback", get(oauth::google_callback))
         .route("/api/auth/logout", post(sessions::logout))
         .route("/api/auth/me", get(auth::me))
         .route("/api/auth/refresh", post(sessions::refresh))

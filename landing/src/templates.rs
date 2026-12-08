@@ -1,702 +1,778 @@
-use crate::data::{get_davao_districts, get_market_hubs, get_price_index, DavaoDistrict, MarketHub, PriceItem};
+use std::fmt::Write;
 
-pub fn render_landing_page() -> String {
-    let hubs = get_market_hubs();
-    let price_items = get_price_index();
-    let districts = get_davao_districts();
-    let css = crate::style::render_css();
+use suki_shared::pricing::peso;
 
-    let mut html = String::with_capacity(65536);
-    html.push_str("<!doctype html>\n<html lang=\"en\" data-type=\"software\" data-radius=\"soft\" data-ground=\"sand\" data-buttons=\"solid\" data-motion>\n");
-    html.push_str(&render_head(&css));
-    html.push_str("<body>\n");
-    html.push_str(render_announcement());
-    html.push_str(render_header());
-    html.push_str(render_hero());
-    html.push_str(&render_hubs_section(&hubs));
-    html.push_str(&render_price_index_section(&price_items));
-    html.push_str(&render_simulator_section(&districts));
-    html.push_str(render_tech_section());
-    html.push_str(render_cold_chain_section());
-    html.push_str(render_app_section());
-    html.push_str(render_gcash_section());
-    html.push_str(render_footer());
-    html.push_str("</body>\n</html>\n");
+use crate::data::{
+    ComputedQuote, DavaoDistrict, MarketHub, PriceItem, get_davao_districts, get_market_hubs,
+    get_price_index,
+};
 
-    html
-}
-
-fn render_head(css: &str) -> String {
-    format!(
-        r##"<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Suki Davao — Fresh Palengke & Wholesale Catch Delivered in Davao City</title>
-  <meta name="description" content="Fresh morning catch from Agdao, dawn bagsakan from Bankerohan, and upland fruits from Toril delivered across Davao City in under 45 minutes with zero supermarket markup.">
-  <meta name="site-kind" content="software">
-  <meta name="page-type" content="software">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <style>{}</style>
-</head>
-"##,
-        css
-    )
-}
-
-fn render_announcement() -> &'static str {
-    r##"  <!-- Top Announcement Bar -->
-  <aside class="announcement-bar">
-    <div class="announcement-content">
-      <span class="status-dot"></span>
-      <span><strong>Live Morning Bagsakan:</strong> Bankerohan wholesale open &bull; Agdao fresh catch arriving &bull; 42 Davao motorcycle riders active</span>
-      <a href="#calculator" class="announcement-link">Calculate road quote &rarr;</a>
-    </div>
-  </aside>
-"##
-}
-
-fn render_header() -> &'static str {
-    r##"  <!-- Navigation -->
-  <header class="main-header">
-    <div class="header-inner">
-      <a href="/" class="brand-logo">
-        <div class="logo-leaf-icon">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 2C6.5 2 2 6.5 2 12c0 3.5 1.8 6.6 4.6 8.4C6.2 19 6 17.5 6 16c0-5 3.5-9.5 8.5-10.8C15 5.1 15.6 5 16.3 5c.7 0 1.4.1 2 .2C17.3 3.3 14.8 2 12 2z"/>
-            <path d="M17 7c-4.4 0-8 3.6-8 8 0 2.2.9 4.2 2.3 5.7.5.5 1.1.9 1.7 1.3C13.6 22 14.3 22 15 22c3.9 0 7-3.1 7-7 0-4.4-3.6-8-8-8zm0 13c-2.8 0-5-2.2-5-5s2.2-5 5-5 5 2.2 5 5-2.2 5-5 5z"/>
-          </svg>
-        </div>
-        <div class="logo-text-group">
-          <span class="brand-name">SUKI</span>
-          <span class="brand-sub">DAVAO CITY</span>
-        </div>
-      </a>
-
-      <nav class="desktop-nav" aria-label="Main Navigation">
-        <a href="#hubs" class="nav-item">Davao Hubs</a>
-        <a href="#price-index" class="nav-item">Price Index</a>
-        <a href="#calculator" class="nav-item">Quote Simulator</a>
-        <a href="#cold-chain" class="nav-item">Cold Chain</a>
-        <a href="#tech" class="nav-item">Pure Rust Stack</a>
-        <a href="#app" class="nav-item">Mobile App</a>
-      </nav>
-
-      <div class="header-actions">
-        <a href="#calculator" class="btn-ghost">Test Live Quote</a>
-        <a href="#app" class="btn-primary">Get Android App</a>
-      </div>
-    </div>
-  </header>
-"##
-}
-
-fn render_hero() -> &'static str {
-    r##"  <!-- HERO SECTION -->
-  <section class="hero-section" id="hero">
-    <div class="hero-container">
-      <div class="hero-copy">
-        <div class="hero-pill">
-          <span class="pill-badge">DAVAO PALENGKE PLATFORM</span>
-          <span class="pill-text">Direct from Bankerohan, Agdao &amp; Toril</span>
-        </div>
-        <h1 class="hero-title">
-          Skip the 5:00 AM palengke traffic.<br>
-          <span class="text-accent">Wholesale prices</span> at your doorstep.
-        </h1>
-        <p class="hero-lead">
-          Direct dawn harvest from Davao's 3 historic public markets. Zero middleman markup, exact centavo road-distance quotes, and instant GCash payment verified in sub-milliseconds.
-        </p>
-
-        <div class="hero-cta-group">
-          <a href="#calculator" class="btn-primary-lg">
-            <span>Build Your Fresh Basket</span>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
-          </a>
-          <a href="#hubs" class="btn-secondary-lg">
-            <span>Explore Davao Markets</span>
-          </a>
-        </div>
-
-        <div class="hero-metrics">
-          <div class="metric-item">
-            <span class="metric-number">&#8369;0.00</span>
-            <span class="metric-label">Hidden supermarket markup</span>
-          </div>
-          <div class="metric-divider"></div>
-          <div class="metric-item">
-            <span class="metric-number">38 min</span>
-            <span class="metric-label">Avg. Davao delivery time</span>
-          </div>
-          <div class="metric-divider"></div>
-          <div class="metric-item">
-            <span class="metric-number">100% Rust</span>
-            <span class="metric-label">Zero JS backend latency</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="hero-media">
-        <div class="hero-card-frame">
-          <img src="/assets/images/hero.jpg" alt="Davao fresh durian and fruit harvest" class="hero-main-photo" />
-          <div class="hero-overlay-tag">
-            <span class="pulse-dot"></span>
-            <span>Live Dispatch &bull; Davao City</span>
-          </div>
-
-          <!-- Floating live dispatch card -->
-          <div class="dispatch-card">
-            <div class="dispatch-header">
-              <span class="dispatch-rider-icon">&#127949;</span>
-              <div>
-                <span class="dispatch-title">Rider Junjun &bull; Suki Express</span>
-                <span class="dispatch-sub">En route to Matina Crossing</span>
-              </div>
-              <span class="dispatch-time">12 mins ago</span>
-            </div>
-            <div class="dispatch-items">
-              <div class="dispatch-item-chip">2.5 kg Yellowfin Tuna (Agdao)</div>
-              <div class="dispatch-item-chip">3 kg Puyat Durian (Toril)</div>
-            </div>
-            <div class="dispatch-footer">
-              <span class="dispatch-paid">&check; Verified GCash Ref: #90412847</span>
-              <span class="dispatch-amount">&#8369;890.00</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-"##
-}
-
-fn render_hubs_section(hubs: &[MarketHub]) -> String {
-    let mut hubs_html = String::new();
-    for (i, hub) in hubs.iter().enumerate() {
-        let active_cls = if i == 0 { "hub-card active" } else { "hub-card" };
-        let mut specialties_html = String::new();
-        for spec in hub.specialties {
-            specialties_html.push_str(&format!(
-                r##"<span class="hub-pill">{}</span>"##,
-                spec
-            ));
+pub(crate) fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
         }
+    }
+    out
+}
 
-        hubs_html.push_str(&format!(
-            r##"
-            <article class="{active_cls}" data-hub-id="{id}">
-              <div class="hub-header">
-                <div>
-                  <span class="hub-tag">{tag}</span>
-                  <h3 class="hub-title">{name}</h3>
+fn encode_query_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            b' ' => out.push('+'),
+            _ => {
+                let _ = write!(out, "%{:02X}", byte);
+            }
+        }
+    }
+    out
+}
+
+fn short_unit(unit: &str) -> &str {
+    unit.strip_prefix("per ").unwrap_or(unit)
+}
+
+fn format_qty(qty_milli: i64, unit: &str) -> String {
+    let unit = short_unit(unit);
+    if qty_milli % 1000 == 0 {
+        format!("{} {}", qty_milli / 1000, unit)
+    } else {
+        let whole = qty_milli / 1000;
+        let tenths = (qty_milli % 1000) / 100;
+        format!("{whole}.{tenths} {unit}")
+    }
+}
+
+fn preset_href(preset: &str, district: &str) -> String {
+    format!(
+        "/?preset={}&district={}#calculator",
+        encode_query_component(preset),
+        encode_query_component(district)
+    )
+}
+
+fn hub_image(hub_id: &str) -> &'static str {
+    match hub_id {
+        "bankerohan-produce" => "/assets/images/hero.jpg",
+        "bankerohan-seafood" => "/assets/images/fish.jpg",
+        "bankerohan-poultry" => "/assets/images/chicken.jpg",
+        _ => "/assets/images/tomatoes.jpg",
+    }
+}
+
+pub(crate) fn render_arrow_svg() -> &'static str {
+    r##"<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><line class="m-arrow__stem" x1="1" y1="6" x2="10" y2="6"/><polyline class="m-arrow__head" points="6,2 10,6 6,10"/></svg>"##
+}
+
+pub(crate) fn render_header(hubs: &[MarketHub]) -> String {
+    let mut menu_cards = String::new();
+    for hub in hubs {
+        let img = hub_image(hub.id);
+        let _ = write!(
+            menu_cards,
+            r##"<a class="menu-card span-4" href="/#hub-{id}">
+                <div class="panel">
+                    <img class="frame__img" src="{img}" alt="{name} wholesale market hub" width="640" height="420">
                 </div>
-                <div class="hub-vendor-badge">
-                  <span class="hub-indicator"></span>
-                  <span>{vendors} Active Stalls</span>
-                </div>
-              </div>
-              <p class="hub-desc">{desc}</p>
-              <div class="hub-pills">
-                {specialties_html}
-              </div>
-              <div class="hub-footer">
-                <div class="hub-meta">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                  <span>{hours}</span>
-                </div>
-                <div class="hub-meta">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                  <span>{loc}</span>
-                </div>
-              </div>
-            </article>
-            "##,
-            active_cls = active_cls,
-            id = hub.id,
-            tag = hub.tag,
-            name = hub.name,
+                <span class="t-label muted">{tag}</span>
+                <span class="t-card">{name} ({vendors} stalls)</span>
+            </a>"##,
+            id = escape_html(hub.id),
+            img = img,
+            tag = escape_html(hub.tag),
+            name = escape_html(hub.name),
             vendors = hub.active_vendors,
-            desc = hub.description,
-            specialties_html = specialties_html,
-            hours = hub.operating_hours,
-            loc = hub.location
-        ));
+        );
     }
 
     format!(
-        r##"  <!-- DAVAO THREE MARKETS SECTION -->
-  <section class="section hubs-section" id="hubs">
-    <div class="section-container">
-      <div class="section-header">
-        <div class="section-pre">Direct Sourcing Network</div>
-        <h2 class="section-title">Davao's Three Legendary Food Hubs</h2>
-        <p class="section-lead">We do not store inventory in warehouses. When you place an order, our accredited Davao riders pick your produce directly from verified stallholders at dawn.</p>
-      </div>
-
-      <div class="hubs-grid">
-        {}
-      </div>
-    </div>
-  </section>
-"##,
-        hubs_html
-    )
-}
-
-fn render_price_index_section(prices: &[PriceItem]) -> String {
-    let mut price_items_html = String::new();
-    for item in prices {
-        let unit_cleaned = item.unit.replace("per ", "");
-        price_items_html.push_str(&format!(
-            r##"
-            <tr class="price-row" data-category="{cat}">
-              <td class="item-name-cell">
-                <div class="item-thumb-wrapper">
-                  <img src="{img}" alt="{name}" class="item-thumb" loading="lazy" />
-                  <div>
-                    <span class="item-title">{name}</span>
-                    <span class="item-origin">{origin}</span>
-                  </div>
-                </div>
-              </td>
-              <td><span class="category-badge">{cat}</span></td>
-              <td class="price-palengke">&#8369;{palengke:.2} <span class="unit-text">/{unit}</span></td>
-              <td class="price-supermarket">&#8369;{supermarket:.2}</td>
-              <td class="savings-cell">
-                <span class="savings-tag">Save {savings}%</span>
-              </td>
-              <td>
-                <a href="#calculator" class="btn-add-quick">
-                  + Select
+        r##"<header class="nav">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <div class="wrap nav__bar">
+        <a class="nav__logo" href="/" aria-label="Suki Davao home">
+            <span class="mark" aria-hidden="true"></span>
+            <span>Suki Davao</span>
+        </a>
+        <nav class="nav__links" aria-label="Primary navigation">
+            <div class="nav__item">
+                <a class="nav__link" href="/#hubs">
+                    <span>Bankerohan</span>
+                    <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><polyline points="2,4 6,8 10,4"/></svg>
                 </a>
-              </td>
-            </tr>
-            "##,
-            cat = item.category,
-            img = item.image_path,
-            name = item.name,
-            origin = item.origin_market,
-            palengke = item.palengke_price,
-            unit = unit_cleaned,
-            supermarket = item.supermarket_price,
-            savings = item.savings_percent
-        ));
-    }
-
-    format!(
-        r##"  <!-- PALENGKE PRICE INDEX SECTION -->
-  <section class="section price-index-section" id="price-index">
-    <div class="section-container">
-      <div class="section-header">
-        <div class="section-pre">Transparent Daily Price Index</div>
-        <h2 class="section-title">Palengke Bagsakan vs. Supermarket Markup</h2>
-        <p class="section-lead">Audited daily at 5:30 AM across Bankerohan, Agdao, and Toril. Compare what you actually pay versus major Davao retail supermarkets.</p>
-      </div>
-
-      <div class="price-table-wrapper">
-        <table class="price-table">
-          <thead>
-            <tr>
-              <th>Fresh Market Item</th>
-              <th>Category</th>
-              <th>Suki Palengke Price</th>
-              <th>Supermarket Retail</th>
-              <th>Your Savings</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {}
-          </tbody>
-        </table>
-      </div>
-
-      <div class="price-audit-note">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-        <span>Data verified live from Bankerohan Wholesale Fruit Terminal and Agdao Seafood Landing on <strong>November 6, 2026</strong>. Prices include municipal market regulatory compliance.</span>
-      </div>
+                <div class="nav__menu" role="region" aria-label="Bankerohan Public Market sections">
+                    <div class="wrap grid">
+                        {menu_cards}
+                    </div>
+                </div>
+            </div>
+            <a class="nav__link" href="/#price-index">Prices</a>
+            <a class="nav__link" href="/#calculator">Quote</a>
+            <a class="nav__link" href="/#delivery">Delivery</a>
+            <a class="nav__link" href="/#app">App</a>
+        </nav>
+        <div class="nav__actions">
+            <a class="btn btn--secondary" href="/login">Sign in</a>
+            <a class="btn btn--primary" href="/#calculator">Estimate basket {arrow}</a>
+        </div>
+        <input type="checkbox" id="nav-drawer" class="nav-check" aria-label="Toggle navigation menu">
+        <label for="nav-drawer" class="nav__toggle" aria-label="Menu">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="3" y1="6" x2="17" y2="6"/><line x1="3" y1="14" x2="17" y2="14"/></svg>
+        </label>
+        <div class="nav__drawer" role="dialog" aria-label="Mobile menu">
+            <a href="/#hubs">Bankerohan hub</a>
+            <a href="/#price-index">Morning price index</a>
+            <a href="/#calculator">Delivery calculator</a>
+            <a href="/#delivery">Route coverage</a>
+            <a href="/#app">Suki Mobile</a>
+            <a href="/login">Sign in / Register</a>
+            <a class="btn btn--primary" href="/#calculator">Estimate basket</a>
+        </div>
     </div>
-  </section>
-"##,
-        price_items_html
+</header>"##,
+        menu_cards = menu_cards,
+        arrow = render_arrow_svg(),
     )
 }
 
-fn render_simulator_section(districts: &[DavaoDistrict]) -> String {
-    let mut district_options_html = String::new();
-    for dist in districts {
-        district_options_html.push_str(&format!(
-            r##"<option value="{dist_km}" data-minutes="{mins}" data-fee="{fee}">{name} (~{mins} mins)</option>"##,
-            dist_km = dist.distance_km,
-            mins = dist.est_minutes,
-            fee = dist.delivery_fee,
-            name = dist.name
-        ));
+fn render_hero(quote: &ComputedQuote) -> String {
+    let mut first_line = String::from("2 kg Yellowfin Tuna");
+    if let Some(line) = quote.lines.first() {
+        first_line = format!(
+            "{} {}",
+            format_qty(line.qty_milli, &line.item.unit),
+            line.item.name
+        );
     }
 
     format!(
-        r##"  <!-- INTERACTIVE BASKET & QUOTE SIMULATOR -->
-  <section class="section simulator-section" id="calculator">
-    <div class="section-container">
-      <div class="simulator-wrapper">
-        <div class="simulator-info">
-          <div class="section-pre">Pure Rust Calculation Engine</div>
-          <h2 class="section-title">Live Fresh Basket &amp; Distance Quote Simulator</h2>
-          <p class="section-lead">Experience the real pricing algorithm running in Suki's Rust backend. Exact centavo calculations, verified road-distance delivery tiers, and zero hidden surcharges.</p>
-          
-          <div class="tech-badge-row">
-            <span class="rust-pill">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
-              Axum &amp; Tokio Backend
-            </span>
-            <span class="rust-pill">Sub-millisecond Latency</span>
-            <span class="rust-pill">Exact Centavo Math</span>
-          </div>
-
-          <div class="sim-preset-card">
-            <h4>Quick Davao Produce Presets:</h4>
-            <div class="preset-buttons">
-              <span class="btn-preset">&#128031; Agdao Tuna &amp; Seafood Pack</span>
-              <span class="btn-preset">&#127816; Toril Durian &amp; Mango Feast</span>
-              <span class="btn-preset">&#129388; Bankerohan Highland Greens</span>
+        r##"<section class="hero hero--centred" data-enter aria-labelledby="hero-h">
+    <div class="wrap">
+        <div class="hero-text">
+            <div class="hero__c">
+                <a class="pill" href="#price-index">Bankerohan Public Market · Live Dawn Index</a>
+                <h1 id="hero-h">Wholesale Bankerohan prices at dawn.</h1>
+                <p class="hero__lead">Order direct from verified Bankerohan Public Market stallholders. Exact centavo pricing shared with Suki Mobile, with weighted Davao delivery from ₱85.</p>
+                <div class="btn-row">
+                    <a class="btn btn--primary" href="#calculator">Build morning basket {arrow}</a>
+                    <a class="btn btn--secondary" href="#price-index">Compare market rates</a>
+                </div>
             </div>
-          </div>
+            <div class="hero__window">
+                <div class="ly-piece d-win d-win--dark">
+                    <div class="d-win__bar">
+                        <span class="d-win__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                        <b>suki-ledger · live dispatch</b>
+                        <span class="sp"></span>
+                        <span>{district} · {total}</span>
+                    </div>
+                    <div class="d-win__body">
+                        <div class="inbox">
+                            <div class="q">Search Bankerohan crates...</div>
+                            <div class="t is-on">
+                                <i style="background:#99f6e4">BP</i>
+                                <b>Produce Bagsakan Wing</b>
+                                <time>05:40</time>
+                                <span>{total} · Save {savings}</span>
+                            </div>
+                            <div class="t">
+                                <i style="background:#bae6fd">BS</i>
+                                <b>Bankerohan Seafood Row</b>
+                                <time>05:55</time>
+                                <span>Yellowfin tuna weighed at dawn</span>
+                            </div>
+                            <div class="t">
+                                <i style="background:#fde68a">BF</i>
+                                <b>Bankerohan Fruit Arcade</b>
+                                <time>06:10</time>
+                                <span>Puyat durian &amp; sweet mangoes</span>
+                            </div>
+                            <div class="t">
+                                <i style="background:#cbd5e1">DR</i>
+                                <b>Dispatch · {district}</b>
+                                <time>~{mins}m</time>
+                                <span>From Bankerohan · Base ₱85</span>
+                            </div>
+                        </div>
+                        <div class="convo">
+                            <div class="d-chat">
+                                <div class="d-msg d-msg--me">Quote {first_line} delivered to {district}</div>
+                                <div class="d-tool">suki_shared::delivery::weighted_fee({km:.1} km) -> {delivery} · {us} µs</div>
+                                <div class="d-msg d-msg--bot">
+                                    Crate weighed at bagsakan cost: <b>{total} delivered</b> ({pct}% below mall retail).
+                                    <small>{savings} saved</small>
+                                </div>
+                                <div class="acts">
+                                    <span>Centavo-exact</span>
+                                    <span>Zero JS SSR</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
-
-        <div class="simulator-widget">
-          <div class="widget-header">
-            <h3>Instant Order Quote Engine</h3>
-            <span class="calc-badge">Real-time Centavo Calc</span>
-          </div>
-
-          <div class="widget-body">
-            <div class="sim-group">
-              <label for="district-select" class="sim-label">Delivery Destination (Davao City):</label>
-              <select id="district-select" class="sim-select">
-                {districts}
-              </select>
-            </div>
-
-            <div class="basket-items-list" id="basket-items-container">
-              <div class="basket-item-row">
-                <div>
-                  <strong style="color: var(--p-ink);">Yellowfin Tuna Steak</strong>
-                  <div style="font-size: 0.75rem; color: var(--p-muted);">&#8369;380.00/kg &times; 1.5 kg = <span style="font-family: var(--font-mono); font-weight: 700; color: var(--p-accent);">&#8369;570.00</span></div>
-                </div>
-                <span style="font-family: var(--font-mono); font-size: 0.8125rem; font-weight: 700; color: var(--p-accent);">Agdao Catch</span>
-              </div>
-              <div class="basket-item-row">
-                <div>
-                  <strong style="color: var(--p-ink);">Davao Puyat Durian</strong>
-                  <div style="font-size: 0.75rem; color: var(--p-muted);">&#8369;160.00/kg &times; 2.0 kg = <span style="font-family: var(--font-mono); font-weight: 700; color: var(--p-accent);">&#8369;320.00</span></div>
-                </div>
-                <span style="font-family: var(--font-mono); font-size: 0.8125rem; font-weight: 700; color: var(--p-accent);">Toril Upland</span>
-              </div>
-              <div class="basket-item-row">
-                <div>
-                  <strong style="color: var(--p-ink);">Highland Fresh Cabbage</strong>
-                  <div style="font-size: 0.75rem; color: var(--p-muted);">&#8369;45.00/kg &times; 1.0 kg = <span style="font-family: var(--font-mono); font-weight: 700; color: var(--p-accent);">&#8369;45.00</span></div>
-                </div>
-                <span style="font-family: var(--font-mono); font-size: 0.8125rem; font-weight: 700; color: var(--p-accent);">Marilog Green</span>
-              </div>
-            </div>
-
-            <div class="quote-summary">
-              <div class="summary-line">
-                <span>Items Subtotal:</span>
-                <span class="mono-num">&#8369;935.00</span>
-              </div>
-              <div class="summary-line">
-                <span>Distance Delivery Fee (Obrero Base):</span>
-                <span class="mono-num">&#8369;45.00</span>
-              </div>
-              <div class="summary-line highlight">
-                <span>Supermarket Comparison Price:</span>
-                <span class="mono-num strikethrough">&#8369;1,520.00</span>
-              </div>
-              <div class="summary-line total">
-                <span>Final Suki Total:</span>
-                <span class="mono-num text-bold">&#8369;980.00</span>
-              </div>
-              <div class="summary-line savings-green">
-                <span>Your Immediate Savings:</span>
-                <span class="mono-num">&#8369;540.00 (Save 36%)</span>
-              </div>
-            </div>
-
-            <div class="widget-actions">
-              <a href="#app" class="btn-simulate-order" style="display:flex;align-items:center;justify-content:center;text-decoration:none;">
-                <span>Open in Suki Mobile App</span>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
-  </section>
-"##,
-        districts = district_options_html
+</section>"##,
+        arrow = render_arrow_svg(),
+        district = escape_html(&quote.district.name),
+        total = escape_html(&quote.total_peso()),
+        savings = escape_html(&quote.savings_peso()),
+        mins = quote.district.est_minutes,
+        first_line = escape_html(&first_line),
+        km = quote.district.distance_km,
+        delivery = escape_html(&quote.delivery_peso()),
+        us = quote.calculated_in_microseconds,
+        pct = quote.savings_percent,
     )
 }
 
-fn render_tech_section() -> &'static str {
-    r##"  <!-- PURE RUST ARCHITECTURE SECTION -->
-  <section class="section tech-section" id="tech">
-    <div class="section-container">
-      <div class="section-header">
-        <div class="section-pre">Engineering Standard</div>
-        <h2 class="section-title">Built 100% in Rust — Why It Matters</h2>
-        <p class="section-lead">We migrated away from legacy JavaScript stacks. Suki Davao is engineered in pure Rust from the web presentation to backend databases and native mobile apps.</p>
-      </div>
-
-      <div class="tech-grid">
-        <div class="tech-card">
-          <div class="tech-icon-box">&#9889;</div>
-          <h3>Sub-millisecond Distance Quotes</h3>
-          <p>Davao City spans over 2,440 square kilometers. Our road-distance quote engine evaluates routes, traffic weights, and exact centavo price caps in microseconds with zero GC pauses.</p>
-          <div class="tech-card-footer">
-            <code>backend/src/pricing.rs</code>
-          </div>
-        </div>
-
-        <div class="tech-card">
-          <div class="tech-icon-box">&#128737;</div>
-          <h3>Verified GCash Transaction Safety</h3>
-          <p>Every reference is cryptographically checked and immutable. Transactions utilize SQLx transactions on MariaDB with zero chance of double-spending or corrupted cart state.</p>
-          <div class="tech-card-footer">
-            <code>backend/src/payments.rs</code>
-          </div>
-        </div>
-
-        <div class="tech-card">
-          <div class="tech-icon-box">&#128241;</div>
-          <h3>Native Dioxus Mobile Architecture</h3>
-          <p>A single declarative codebase powers our Android APK with instant startup times, high framerates, and direct JNI system bridging without bloated WebView wrappers.</p>
-          <div class="tech-card-footer">
-            <code>mobile/src/main.rs</code>
-          </div>
-        </div>
-
-        <div class="tech-card">
-          <div class="tech-icon-box">&#127760;</div>
-          <h3>Zero-Bloat Landing &amp; Storefront</h3>
-          <p>This web landing page runs in under 30MB of RAM, responding to thousands of concurrent requests while providing lightning-fast SEO and instant first contentful paint.</p>
-          <div class="tech-card-footer">
-            <code>landing/src/main.rs</code>
-          </div>
-        </div>
-      </div>
+fn render_hubs(hubs: &[MarketHub]) -> String {
+    let mut cards = String::new();
+    for hub in hubs {
+        let img = hub_image(hub.id);
+        let _ = write!(
+            cards,
+            r##"<article class="card card--open span-4" id="hub-{id}">
+    <span class="t-label muted">{tag}</span>
+    <h3>{name}</h3>
+    <p class="t-small muted">{vendors} verified suki stalls · {location}</p>
+    <div class="panel">
+        <span class="m-zoom">
+            <img class="frame__img" src="{img}" alt="{name} wholesale market hub in Davao City" loading="lazy" width="640" height="420">
+        </span>
     </div>
-  </section>
-"##
+</article>"##,
+            id = escape_html(hub.id),
+            tag = escape_html(hub.tag),
+            name = escape_html(hub.name),
+            vendors = hub.active_vendors,
+            location = escape_html(hub.location),
+            img = img,
+        );
+    }
+
+    format!(
+        r##"<section class="bg-mist" id="hubs" aria-labelledby="hubs-h">
+    <div class="wrap">
+        <div class="section-head">
+            <span class="t-label muted">Bankerohan Launch Hub</span>
+            <h2 id="hubs-h">Bankerohan Public Market, one consolidated dawn dispatch.</h2>
+            <p class="t-lead">Focused 100% on Davao City's flagship trading post: produce, wet catch, and poultry weighed at Bankerohan before dispatch to your barangay.</p>
+        </div>
+        <div class="grid hub-cards">
+            {cards}
+        </div>
+    </div>
+</section>"##
+    )
 }
 
-fn render_cold_chain_section() -> &'static str {
-    r##"  <!-- COLD CHAIN & LOGISTICS SECTION -->
-  <section class="section cold-chain-section" id="cold-chain">
-    <div class="section-container">
-      <div class="section-header">
-        <div class="section-pre">Direct Delivery Standard</div>
-        <h2 class="section-title">The Davao Cold-Chain Rider Protocol</h2>
-        <p class="section-lead">Perishable seafood and delicate fruits cannot survive Davao's midday tropical heat without specialized care. Here is how Suki protects every order.</p>
-      </div>
-
-      <div class="pillars-grid">
-        <div class="pillar-card">
-          <div class="pillar-num">01</div>
-          <h4>Ice-Insulated Cargo Crates</h4>
-          <p>Agdao seafood is packed in food-grade thermal containers with crushed ice within 5 minutes of pier unloading, maintaining a strict 2&deg;C–4&deg;C temperature profile.</p>
+fn render_price_index(items: &[PriceItem], quote: &ComputedQuote) -> String {
+    let mut rows = String::new();
+    for item in items {
+        let palengke = peso(item.palengke_centavos);
+        let supermarket = peso(item.supermarket_centavos);
+        let _ = write!(
+            rows,
+            r##"<article class="price-row">
+    <div class="price-row__item">
+        <img class="price-row__thumb" src="{img}" alt="{name}" loading="lazy" width="48" height="48">
+        <div>
+            <span class="price-row__name">{name}</span>
+            <span class="price-row__origin">{origin}</span>
         </div>
-        <div class="pillar-card">
-          <div class="pillar-num">02</div>
-          <h4>Dedicated Point-to-Point Runs</h4>
-          <p>Couriers do not batch 10 drop-offs at once. Each rider receives a dedicated market-to-door corridor, ensuring delivery in under 45 minutes across all districts.</p>
-        </div>
-        <div class="pillar-card">
-          <div class="pillar-num">03</div>
-          <h4>Direct Stall Vendor Payout</h4>
-          <p>100% of the listed palengke item price goes straight to the vendor's wallet upon dispatch. Suki charges only the verified delivery courier road fee.</p>
-        </div>
-        <div class="pillar-card">
-          <div class="pillar-num">04</div>
-          <h4>Live Authenticated WebSockets</h4>
-          <p>Both customer and dispatcher track courier coordinates in real-time with automatic reconnection recovery built directly into the Axum server.</p>
-        </div>
-      </div>
     </div>
-  </section>
-"##
+    <div class="price-row__palengke">{palengke} <span>/ {unit}</span></div>
+    <div class="price-row__compare">
+        <span class="price-row__retail">{supermarket}</span>
+        <span class="price-row__save">Save {savings}%</span>
+    </div>
+    <form method="get" action="/#calculator">
+        <input type="hidden" name="district" value="{district}">
+        <input type="hidden" name="basket" value="{basket}">
+        <input type="hidden" name="action" value="add:{slug}">
+        <button type="submit" class="btn btn--secondary">Add to quote</button>
+    </form>
+</article>"##,
+            img = escape_html(&item.image_path),
+            name = escape_html(&item.name),
+            origin = escape_html(&item.origin_market),
+            palengke = escape_html(&palengke),
+            unit = escape_html(short_unit(&item.unit)),
+            supermarket = escape_html(&supermarket),
+            savings = item.savings_percent,
+            district = escape_html(&quote.district.name),
+            basket = escape_html(&quote.basket_param),
+            slug = escape_html(&item.slug),
+        );
+    }
+
+    format!(
+        r##"<section id="price-index" aria-labelledby="price-index-h">
+    <div class="wrap">
+        <div class="section-head section-head--split">
+            <div>
+                <span class="t-label muted">Morning Price Ledger</span>
+                <h2 id="price-index-h">Verified dawn stall rates versus Davao mall retail.</h2>
+            </div>
+            <p class="t-small muted">Centavo-exact integers via <code>suki-shared</code>. Add items directly into the Rust quote engine.</p>
+        </div>
+        <div class="price-ledger">
+            {rows}
+        </div>
+    </div>
+</section>"##
+    )
 }
 
-fn render_app_section() -> &'static str {
-    r##"  <!-- MOBILE APP PREVIEW SECTION -->
-  <section class="section app-section" id="app">
-    <div class="section-container">
-      <div class="app-split">
-        <div class="app-info">
-          <div class="section-pre">Native Mobile Application</div>
-          <h2 class="section-title">Get Suki on Your Android Phone</h2>
-          <p class="section-lead">Experience the full pure-Rust mobile app built with Dioxus. Seamless login, real-time market stalls, category browsing, and order tracking right in your pocket.</p>
-          
-          <div class="screen-feature-list">
-            <div class="screen-feature-item">
-              <span class="sf-icon">&check;</span>
-              <div>
-                <strong>Native Rust Onboarding:</strong> Instant startup with zero JavaScript engine warm-up.
-              </div>
-            </div>
-            <div class="screen-feature-item">
-              <span class="sf-icon">&check;</span>
-              <div>
-                <strong>Secure Customer Accounts:</strong> Argon2id encrypted sessions and secure credential management.
-              </div>
-            </div>
-            <div class="screen-feature-item">
-              <span class="sf-icon">&check;</span>
-              <div>
-                <strong>Live Bankerohan Marketplace:</strong> Tabbed browsing across Seafood, Vegetables, Fruits, Meats, and Davao Specialties.
-              </div>
-            </div>
-          </div>
+fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> String {
+    let presets = [
+        ("seafood", "Seafood & Kinilaw"),
+        ("fruit", "Davao Fruit Crate"),
+        ("greens", "Highland Greens"),
+    ];
+    let mut tabs_html = String::new();
+    for (slug, label) in presets {
+        let selected = if quote.active_preset == slug { "true" } else { "false" };
+        let _ = write!(
+            tabs_html,
+            r##"<a class="tab" href="{href}" aria-selected="{selected}">{label}</a>"##,
+            href = escape_html(&preset_href(slug, &quote.district.name)),
+        );
+    }
 
-          <div class="app-download-actions">
-            <a href="/mobile/suki-debug.apk" class="btn-primary-lg" download>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.551 0 .9993.4482.9993.9993.0001.5511-.4483.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4482.9993.9993 0 .5511-.4482.9997-.9993.9997m11.4045-6.02l1.9973-3.4592a.416.416 0 00-.1521-.5676.416.416 0 00-.5676.1521l-2.0223 3.503C15.5902 8.4116 13.8533 8.125 12 8.125s-3.5902.2866-5.1368.8247L4.8409 5.4467a.4161.4161 0 00-.5677-.1521.4157.4157 0 00-.1521.5676l1.9973 3.4592C2.6889 11.1867.3432 14.6589 0 18.761h24c-.3432-4.1021-2.6889-7.5743-6.1185-9.4396"/></svg>
-              <span>Download Android APK (v0.1.0)</span>
-            </a>
-            <a href="https://github.com" target="_blank" rel="noopener" class="btn-secondary-lg">
-              <span>View Rust Workspace</span>
-            </a>
-          </div>
+    let mut district_options = String::new();
+    for d in districts {
+        let selected = if d.name == quote.district.name {
+            " selected"
+        } else {
+            ""
+        };
+        let _ = write!(
+            district_options,
+            r#"<option value="{name}"{selected}>{name} ({km:.1} km · ~{mins} min)</option>"#,
+            name = escape_html(&d.name),
+            km = d.distance_km,
+            mins = d.est_minutes,
+        );
+    }
+
+    let mut basket_rows = String::new();
+    if quote.lines.is_empty() {
+        basket_rows.push_str(r##"<div class="basket-empty">No items selected yet. Choose a preset or add items from the morning price ledger.</div>"##);
+    } else {
+        for line in &quote.lines {
+            let _ = write!(
+                basket_rows,
+                r##"<div class="basket-item">
+    <div class="basket-item__left">
+        <img class="basket-item__thumb" src="{img}" alt="{name}" width="36" height="36">
+        <div class="basket-item__info">
+            <strong>{name}</strong>
+            <span class="basket-item__meta">{qty} · {unit_price}/{unit}</span>
         </div>
+    </div>
+    <div class="basket-item__controls">
+        <form method="get" action="/#calculator">
+            <input type="hidden" name="district" value="{district}">
+            <input type="hidden" name="basket" value="{basket}">
+            <input type="hidden" name="action" value="dec:{slug}">
+            <button type="submit" class="qty-btn" aria-label="Decrease {name} quantity">−</button>
+        </form>
+        <span class="qty-val">{line_total}</span>
+        <form method="get" action="/#calculator">
+            <input type="hidden" name="district" value="{district}">
+            <input type="hidden" name="basket" value="{basket}">
+            <input type="hidden" name="action" value="inc:{slug}">
+            <button type="submit" class="qty-btn" aria-label="Increase {name} quantity">+</button>
+        </form>
+    </div>
+</div>"##,
+                img = escape_html(&line.item.image_path),
+                name = escape_html(&line.item.name),
+                qty = escape_html(&format_qty(line.qty_milli, &line.item.unit)),
+                unit_price = escape_html(&peso(line.item.palengke_centavos)),
+                unit = escape_html(short_unit(&line.item.unit)),
+                district = escape_html(&quote.district.name),
+                basket = escape_html(&quote.basket_param),
+                slug = escape_html(&line.item.slug),
+                line_total = escape_html(&peso(line.line_centavos)),
+            );
+        }
+    }
 
-        <div class="app-mockup-wrapper">
-          <div class="phone-mockup">
-            <div class="phone-notch"></div>
-            <div class="phone-screen-content">
-              <div class="mock-top-bar">
-                <span>Davao City &bull; 5G Live</span>
-                <span>Bankerohan Central</span>
-              </div>
-              <div class="mock-app-header">
-                <span class="mock-title">Suki Davao</span>
-                <span class="mock-badge">Bankerohan Live</span>
-              </div>
-              <div class="mock-category-row">
-                <span class="mock-cat-chip active">All</span>
-                <span class="mock-cat-chip">Seafood</span>
-                <span class="mock-cat-chip">Fruits</span>
-                <span class="mock-cat-chip">Vegetables</span>
-              </div>
-              <div class="mock-product-cards">
-                <div class="mock-card">
-                  <img src="/assets/images/fish.jpg" alt="Yellowfin Tuna" />
-                  <div class="mock-card-body">
-                    <strong>Yellowfin Tuna</strong>
-                    <span>&#8369;380 / kg</span>
-                  </div>
+    format!(
+        r##"<section class="ground-inverse" id="calculator" aria-labelledby="calc-h">
+    <div class="wrap">
+        <div class="grid quote-split">
+            <div class="span-5">
+                <div class="section-head">
+                    <span class="t-label muted">Pure-Rust Quote Engine</span>
+                    <h2 id="calc-h">Exact district freight, zero client scripts.</h2>
+                    <p>Switch crate presets, choose your Davao barangay, or adjust item quantities. Every quote runs server-side in Rust via <code>weighted_fee</code>.</p>
                 </div>
-                <div class="mock-card">
-                  <img src="/assets/images/hero.jpg" alt="Durian" />
-                  <div class="mock-card-body">
-                    <strong>Puyat Durian</strong>
-                    <span>&#8369;160 / kg</span>
-                  </div>
-                </div>
-              </div>
-              <div class="mock-order-bar">
-                <span>&#128722; 2 items (&#8369;540.00)</span>
-                <button type="button" class="mock-btn-order">Order Now</button>
-              </div>
+                <nav class="tabs" aria-label="Basket presets">
+                    {tabs_html}
+                </nav>
+                <dl class="quote-facts">
+                    <div>
+                        <dt>Selected route</dt>
+                        <dd id="quote-eta">{district} · {km:.1} km (~{mins} min)</dd>
+                    </div>
+                    <div>
+                        <dt>Server compute</dt>
+                        <dd id="quote-timing">{us} µs in Rust</dd>
+                    </div>
+                </dl>
             </div>
-          </div>
+            <div class="span-6 start-7">
+                <div class="quote-panel">
+                    <form class="district-form" method="get" action="/#calculator">
+                        <label for="district-select">Davao delivery district</label>
+                        <div class="district-row">
+                            <select id="district-select" class="sim-select" name="district">
+                                {district_options}
+                            </select>
+                            <input type="hidden" name="basket" value="{basket}">
+                            <input type="hidden" name="preset" value="{preset}">
+                            <button type="submit" class="btn btn--primary">Update quote</button>
+                        </div>
+                    </form>
+                    <div class="basket-list">
+                        {basket_rows}
+                    </div>
+                    <div class="quote-summary">
+                        <div class="quote-line">
+                            <span>Bagsakan subtotal</span>
+                            <span>{subtotal}</span>
+                        </div>
+                        <div class="quote-line">
+                            <span>Weighted delivery fee (min ₱85)</span>
+                            <span>{delivery}</span>
+                        </div>
+                        <div class="quote-line">
+                            <span>Supermarket equivalent</span>
+                            <span>{retail}</span>
+                        </div>
+                        <div class="quote-line quote-line--total">
+                            <span>Delivered total</span>
+                            <span>{total}</span>
+                        </div>
+                        <div class="quote-line quote-line--save">
+                            <span>Net household savings</span>
+                            <span>{savings} ({savings_pct}% cheaper)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
-      </div>
     </div>
-  </section>
-"##
+</section>"##,
+        tabs_html = tabs_html,
+        district = escape_html(&quote.district.name),
+        km = quote.district.distance_km,
+        mins = quote.district.est_minutes,
+        us = quote.calculated_in_microseconds,
+        district_options = district_options,
+        basket = escape_html(&quote.basket_param),
+        preset = escape_html(&quote.active_preset),
+        basket_rows = basket_rows,
+        subtotal = escape_html(&quote.subtotal_peso()),
+        delivery = escape_html(&quote.delivery_peso()),
+        retail = escape_html(&quote.retail_total_peso()),
+        total = escape_html(&quote.total_peso()),
+        savings = escape_html(&quote.savings_peso()),
+        savings_pct = quote.savings_percent,
+    )
 }
 
-fn render_gcash_section() -> &'static str {
-    r##"  <!-- GCASH VERIFICATION INFO -->
-  <section class="section-wrapper surface-muted" style="padding: 48px 24px; border-top: 1px solid var(--p-border);">
-    <div class="section-container" style="max-width: 800px; text-align: center;">
-      <span class="section-kicker">INSTANT GCASH DISPATCH ENGINE</span>
-      <h3 style="font-size: 1.5rem; margin-bottom: 12px; color: var(--p-ink);">Centavo-Exact GCash Reference Matching</h3>
-      <p style="font-size: 0.9375rem; color: var(--p-muted); line-height: 1.6; margin-bottom: 20px;">
-        In Suki's pure Rust backend, every GCash transaction reference number (e.g. <code>90412847123</code>) is verified against automated Davao dispatch in sub-1 millisecond via SHA-256 state tracking.
-      </p>
-      <div style="display: inline-flex; align-items: center; gap: 8px; background: #dcfce7; color: #14532d; padding: 8px 16px; border-radius: 9999px; font-weight: 700; font-size: 0.8125rem;">
-        <span>&#10003; Zero Third-Party Payment Gateway Delay</span>
-        <span>&bull;</span>
-        <span>Rust Microsecond Dispatch</span>
-      </div>
+fn render_statement() -> String {
+    r##"<section id="statement" aria-labelledby="statement-h">
+    <div class="wrap">
+        <h2 id="statement-h" class="t-label">Why Suki Exists</h2>
+        <p class="statement-text">Every peso stays transparent between <strong>Mindanao farmers</strong>, wet-market vendors, and neighborhood kitchens — no inflated markups, no surge multipliers, and zero browser bloat.</p>
+        <dl class="statement-stats">
+            <div>
+                <dt>Dedicated launch hub</dt>
+                <dd>Bankerohan Public Market</dd>
+                <p class="t-small muted">Single-origin quality control across produce, fish, and meat stalls.</p>
+            </div>
+            <div>
+                <dt>Delivery fairness</dt>
+                <dd>₱85 base + ₱7/km + ₱5/kg</dd>
+                <p class="t-small muted">Single consolidated trip fee calculated once per basket.</p>
+            </div>
+            <div>
+                <dt>Frontend footprint</dt>
+                <dd>100% Pure Rust · 0 JS bytes</dd>
+                <p class="t-small muted">Zero client scripts, zero trackers, instant form round-trips.</p>
+            </div>
+        </dl>
     </div>
-  </section>
-"##
+</section>"##
+        .to_string()
 }
 
-fn render_footer() -> &'static str {
-    r##"  <!-- FOOTER -->
-  <footer class="main-footer">
-    <div class="footer-container">
-      <div class="footer-top">
-        <div class="footer-col brand-col">
-          <div class="footer-logo">
-            <span class="logo-text">SUKI DAVAO</span>
-          </div>
-          <p class="footer-text">Davao City's premier fresh palengke logistics platform. Direct from Bankerohan, Agdao, and Toril to homes and restaurants across Davao.</p>
-          <div class="rust-powered-badge">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l9 4.5v11L12 22l-9-4.5v-11z"/></svg>
-            <span>Powered 100% by Pure Rust &bull; Zero JavaScript Backend</span>
-          </div>
+fn render_delivery() -> String {
+    r##"<section class="ground-surface" id="delivery" aria-labelledby="delivery-h">
+    <div class="wrap">
+        <div class="grid">
+            <div class="span-5">
+                <div class="section-head">
+                    <span class="t-label muted">Bankerohan Dispatch</span>
+                    <h2 id="delivery-h">Direct morning runs straight from Bankerohan Public Market.</h2>
+                    <p>Every order starts at Bankerohan: weighed at dawn, packed into food-grade insulated totes, and routed turn-by-turn across central and south Davao City.</p>
+                </div>
+                <dl class="delivery-points">
+                    <div>
+                        <dt>Minimum trip floor</dt>
+                        <dd>₱85.00 central zone</dd>
+                    </div>
+                    <div>
+                        <dt>Route distance step</dt>
+                        <dd>₱7.00 per road kilometer</dd>
+                    </div>
+                    <div>
+                        <dt>Load fairness factor</dt>
+                        <dd>₱5.00 per weighed kilogram</dd>
+                    </div>
+                </dl>
+            </div>
+            <div class="delivery-frame span-6 start-7">
+                <img class="hub-map-img" src="/assets/images/davao-dispatch-map.png" alt="Bankerohan Public Market street dispatch map showing directional routes to Poblacion, Bajada, Matina, Maa, and Ecoland" loading="lazy" width="1280" height="960">
+            </div>
         </div>
-
-        <div class="footer-col">
-          <h4 class="footer-heading">Davao Market Hubs</h4>
-          <ul class="footer-links">
-            <li><a href="#hubs">Bankerohan Central Wholesale (24/7)</a></li>
-            <li><a href="#hubs">Agdao Fish Port &amp; Marine Landing</a></li>
-            <li><a href="#hubs">Toril Fruit &amp; Orchard Gateway</a></li>
-            <li><a href="#price-index">Daily Palengke Price Index</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h4 class="footer-heading">Davao Coverage</h4>
-          <ul class="footer-links">
-            <li><a href="#calculator">District 1: Poblacion, Talomo</a></li>
-            <li><a href="#calculator">District 2: Buhangin, Agdao, Bunawan</a></li>
-            <li><a href="#calculator">District 3: Toril, Calinan, Tugbok</a></li>
-            <li><a href="#cold-chain">Cold Chain Temperature Standard</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h4 class="footer-heading">Rust Architecture</h4>
-          <ul class="footer-links">
-            <li><a href="#tech">suki-api (Axum + SQLx)</a></li>
-            <li><a href="#tech">suki-mobile (Dioxus Native)</a></li>
-            <li><a href="#tech">suki-landing (Pure Rust Web)</a></li>
-            <li><a href="#tech">suki-foundation-api (Argon2id)</a></li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="footer-bottom">
-        <div class="footer-legal">
-          <span>&copy; 2026 Suki Davao Platform. Davao City, Philippines.</span>
-          <span>Photographs sourced from Unsplash Davao market vendors with credit.</span>
-        </div>
-        <div class="footer-runtime-info">
-          <span>Server response: sub-1ms</span>
-          <span>&bull;</span>
-          <span>Rust Edition 2024</span>
-        </div>
-      </div>
     </div>
-  </footer>
-"##
+</section>"##
+        .to_string()
+}
+
+fn render_app_section(quote: &ComputedQuote) -> String {
+    let mut cards_html = String::new();
+    for line in quote.lines.iter().take(2) {
+        let _ = write!(
+            cards_html,
+            r##"<div class="device__card">
+    <img src="{img}" alt="{name}" width="140" height="76">
+    <div>
+        <strong>{name}</strong>
+        <span>{price}</span>
+    </div>
+</div>"##,
+            img = escape_html(&line.item.image_path),
+            name = escape_html(&line.item.name),
+            price = escape_html(&peso(line.line_centavos)),
+        );
+    }
+
+    format!(
+        r##"<section id="app" aria-labelledby="app-h">
+    <div class="wrap">
+        <div class="grid">
+            <div class="span-5">
+                <div class="section-head">
+                    <span class="t-label muted">Suki Mobile · Built in Rust</span>
+                    <h2 id="app-h">One shared pricing core across web and Android.</h2>
+                    <p>Both this Axum landing server and the Suki Android app import <code>suki-shared</code> directly, guaranteeing identical centavo totals from price preview to rider handoff.</p>
+                </div>
+                <div class="btn-row">
+                    <a class="btn btn--primary" href="#calculator">Test live calculator {arrow}</a>
+                </div>
+                <dl class="app-facts">
+                    <div>
+                        <dt>Shared domain crate</dt>
+                        <dd>suki_shared::pricing</dd>
+                    </div>
+                    <div>
+                        <dt>Selected district</dt>
+                        <dd>{district}</dd>
+                    </div>
+                    <div>
+                        <dt>Current total</dt>
+                        <dd>{total}</dd>
+                    </div>
+                </dl>
+            </div>
+            <div class="phone-frame span-6 start-7">
+                <div class="device" role="region" aria-label="Suki Android checkout preview">
+                    <div class="device__bar">
+                        <strong>Suki Davao</strong>
+                        <span>Dawn Wave · ~{mins}m</span>
+                    </div>
+                    <div class="device__chips">
+                        <span class="is-on">{district}</span>
+                        <span>Cash / GCash</span>
+                        <span>Weighted</span>
+                    </div>
+                    <div class="device__grid">
+                        {cards_html}
+                    </div>
+                    <div class="device__card">
+                        <div>
+                            <strong>Weighted Freight ({district})</strong>
+                            <span>{delivery} · Saved {savings}</span>
+                        </div>
+                    </div>
+                    <div class="device__foot">
+                        <span>Delivered Total</span>
+                        <strong>{total}</strong>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>"##,
+        arrow = render_arrow_svg(),
+        district = escape_html(&quote.district.name),
+        total = escape_html(&quote.total_peso()),
+        mins = quote.district.est_minutes,
+        cards_html = cards_html,
+        delivery = escape_html(&quote.delivery_peso()),
+        savings = escape_html(&quote.savings_peso()),
+    )
+}
+
+fn render_footer(quote: &ComputedQuote) -> String {
+    format!(
+        r##"<footer class="closing" id="contact">
+    <div class="wrap">
+        <div class="closing__cta">
+            <span class="t-label muted">Ready for tomorrow’s dawn run?</span>
+            <h2>Skip the 5 AM palengke traffic without paying mall markups.</h2>
+            <div class="btn-row">
+                <a class="btn btn--primary btn--xl" href="#calculator">Estimate your crate {arrow}</a>
+                <a class="btn btn--secondary btn--xl" href="#price-index">Morning rates</a>
+            </div>
+        </div>
+        <div class="closing__links">
+            <div class="grid">
+                <div class="span-4">
+                    <a class="nav__logo" href="#top"><span class="mark" aria-hidden="true"></span><span>Suki Davao</span></a>
+                    <p class="footer__lede">Direct-from-bagsakan fresh food dispatch across Davao City, built in 100% pure Rust.</p>
+                </div>
+                <div class="span-2 footer__col">
+                    <h3>Bankerohan</h3>
+                    <ul>
+                        <li><a href="#hub-bankerohan-produce">Produce Bagsakan</a></li>
+                        <li><a href="#hub-bankerohan-seafood">Seafood Wing</a></li>
+                        <li><a href="#hub-bankerohan-poultry">Fruit &amp; Meat Hall</a></li>
+                    </ul>
+                </div>
+                <div class="span-2 footer__col">
+                    <h3>Tools</h3>
+                    <ul>
+                        <li><a href="#price-index">Morning Ledger</a></li>
+                        <li><a href="#calculator">Quote Engine</a></li>
+                        <li><a href="/health">Health JSON</a></li>
+                    </ul>
+                </div>
+                <div class="span-2 footer__col">
+                    <h3>Platform</h3>
+                    <ul>
+                        <li><a href="#delivery">Route Formula</a></li>
+                        <li><a href="#app">Suki Android</a></li>
+                        <li><a href="/api/prices">Prices API</a></li>
+                    </ul>
+                </div>
+            </div>
+            <div class="footer__legal">
+                <span>Sample {district} basket: {total} delivered (saved {savings})</span>
+                <span>Suki Davao · Pure Rust + Axum + suki-shared</span>
+            </div>
+        </div>
+    </div>
+</footer>
+<nav class="actionbar" aria-label="Quick mobile actions">
+    <a class="btn btn--primary" href="#calculator">Quote · {total}</a>
+</nav>"##,
+        district = escape_html(&quote.district.name),
+        arrow = render_arrow_svg(),
+        total = escape_html(&quote.total_peso()),
+        savings = escape_html(&quote.savings_peso()),
+    )
+}
+
+pub(crate) fn render_document(
+    title: &str,
+    description: &str,
+    body_class: &str,
+    header: &str,
+    main_html: &str,
+    footer_html: &str,
+) -> String {
+    let css = crate::style::render_css();
+    let title_esc = escape_html(title);
+    let desc_esc = escape_html(description);
+    let class_attr = if body_class.is_empty() {
+        String::new()
+    } else {
+        format!(r#" class="{}""#, escape_html(body_class))
+    };
+
+    format!(
+        r##"<!DOCTYPE html>
+<html lang="en" data-type="software" data-radius="soft" data-buttons="pill" data-motion="quiet">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="page-type" content="software">
+    <meta name="site-kind" content="software">
+    <title>{title_esc}</title>
+    <meta name="description" content="{desc_esc}">
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <meta property="og:title" content="{title_esc}">
+    <meta property="og:description" content="{desc_esc}">
+    <meta property="og:image" content="/assets/share.jpg">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500;600;700&display=swap">
+    <style>{css}</style>
+</head>
+<body{class_attr}>
+{header}
+<main id="top">
+{main_html}
+</main>
+{footer_html}
+</body>
+</html>"##
+    )
+}
+
+pub fn render_landing_page(quote: &ComputedQuote) -> String {
+    let hubs = get_market_hubs();
+    let prices = get_price_index();
+    let districts = get_davao_districts();
+
+    let header = render_header(&hubs);
+    let hero = render_hero(quote);
+    let hubs_section = render_hubs(&hubs);
+    let price_section = render_price_index(&prices, quote);
+    let calc_section = render_calculator(quote, &districts);
+    let statement_section = render_statement();
+    let delivery_section = render_delivery();
+    let app_section = render_app_section(quote);
+    let footer = render_footer(quote);
+
+    let main_html = format!(
+        "{hero}\n{hubs_section}\n{price_section}\n{calc_section}\n{statement_section}\n{delivery_section}\n{app_section}"
+    );
+    render_document(
+        "Suki Davao — Wholesale Bankerohan Prices & Weighted Delivery",
+        "Direct wholesale produce, fresh catch, and weighted delivery across Davao City from Bankerohan Public Market.",
+        "",
+        &header,
+        &main_html,
+        &footer,
+    )
 }
