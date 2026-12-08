@@ -11,9 +11,12 @@ use axum::{
 use suki_shared::auth::AccountStatus;
 pub use suki_shared::auth::{Account, Login, Registration};
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use ring::rand::{SecureRandom, SystemRandom};
 use suki_shared::auth::{
-    ARGON2_ITERATIONS, ARGON2_LANES, ARGON2_MEMORY_KIB, PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES,
-    RegistrationResult, Role, SESSION_COOKIE, SessionAccount, SessionToken,
+    ARGON2_ITERATIONS, ARGON2_LANES, ARGON2_MEMORY_KIB, ForgotPasswordRequest,
+    PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES, RegistrationResult, ResetPasswordRequest, Role,
+    SESSION_COOKIE, SessionAccount, SessionToken,
 };
 
 #[derive(Clone, Default)]
@@ -118,12 +121,16 @@ pub(crate) fn rider_session_key(s: &App, token: &SessionToken) -> String {
         .map_or_else(|| hash(token.secret()), |claims| claims.sid)
 }
 
-fn email(s: &str) -> Result<String> {
+pub(crate) fn normalize_email(s: &str) -> Result<String> {
     let s = text(s, 5, 190)?.to_lowercase();
     if !s.contains('@') || s.contains(char::is_whitespace) {
         return Err(ApiError::bad("Enter a valid email address"));
     }
     Ok(s)
+}
+
+fn email(s: &str) -> Result<String> {
+    normalize_email(s)
 }
 static PASSWORD_JOBS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 pub async fn password_hash(password: String) -> Result<String> {
@@ -334,4 +341,177 @@ pub async fn bootstrap(
         }
     }
     Ok(())
+}
+
+const RESET_TOKEN_TTL_SECS: i64 = 1800;
+
+struct ResetMailerConfig {
+    resend_api_key: String,
+    from_email: String,
+}
+
+impl ResetMailerConfig {
+    fn from_env() -> Option<Self> {
+        let resend_api_key = std::env::var("RESEND_API_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())?;
+        let from_email = std::env::var("AUTH_EMAIL_FROM")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())?;
+        Some(Self {
+            resend_api_key,
+            from_email,
+        })
+    }
+}
+
+fn reset_web_base() -> String {
+    std::env::var("WEB_APP_URL")
+        .ok()
+        .map(|v| v.trim().trim_end_matches('/').to_string())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:3000".into())
+}
+
+pub async fn forgot_password(
+    State(s): State<App>,
+    Json(input): Json<ForgotPasswordRequest>,
+) -> Result<Json<StatusResult>> {
+    let address = email(&input.email)?;
+    throttle(&s, &hash(&format!("reset:{address}"))).await?;
+
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT id, status FROM users WHERE email=?")
+            .bind(&address)
+            .fetch_optional(&s.db)
+            .await?;
+
+    if let Some((uid, status)) = row
+        && status == AccountStatus::Active.as_str()
+    {
+        let mut raw = [0u8; 32];
+        SystemRandom::new().fill(&mut raw).map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Password reset service unavailable".into(),
+            )
+        })?;
+        let token = B64.encode(raw);
+        let token_hash = hash(&token);
+        let issued_at = now();
+        let expires_at = issued_at + RESET_TOKEN_TTL_SECS;
+
+        let mut tx = s.db.begin().await?;
+        sqlx::query("DELETE FROM password_resets WHERE user_id=? OR expires_at<=?")
+            .bind(&uid)
+            .bind(issued_at)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO password_resets(token_hash,user_id,expires_at,used_at,created_at) VALUES (?,?,?,NULL,?)",
+        )
+        .bind(&token_hash)
+        .bind(&uid)
+        .bind(expires_at)
+        .bind(issued_at)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        let reset_link = format!("{}/reset-password?token={token}", reset_web_base());
+        if let Some(mailer) = ResetMailerConfig::from_env() {
+            let body = serde_json::json!({
+                "from": mailer.from_email,
+                "to": [address],
+                "subject": "Reset your Suki Davao password",
+                "text": format!("Open this link within 30 minutes to reset your Suki password:\n\n{reset_link}\n\nIf you did not request this, you can safely ignore this message.")
+            });
+            if let Err(err) = s
+                .client
+                .post("https://api.resend.com/emails")
+                .bearer_auth(mailer.resend_api_key)
+                .json(&body)
+                .send()
+                .await
+            {
+                tracing::warn!(error = %err, "Failed to dispatch password reset email");
+            }
+        } else if !s.secure_cookies && s.origin.starts_with("http://localhost:") {
+            tracing::info!(
+                user_id = %uid,
+                reset_link = %reset_link,
+                "Local development password reset link generated (no RESEND_API_KEY configured)"
+            );
+        }
+    }
+
+    Ok(Json(StatusResult {
+        status: "ok".into(),
+    }))
+}
+
+pub async fn reset_password(
+    State(s): State<App>,
+    Json(input): Json<ResetPasswordRequest>,
+) -> Result<Json<Acknowledged>> {
+    let raw_token = input.token.trim();
+    if raw_token.len() < 32
+        || raw_token.len() > 128
+        || !raw_token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(ApiError::bad("Invalid or expired password reset token"));
+    }
+    text(&input.password, PASSWORD_MIN_BYTES, PASSWORD_MAX_BYTES)?;
+
+    let token_hash = hash(raw_token);
+    let current = now();
+    let new_hash = password_hash(input.password).await?;
+
+    let mut tx = s.db.begin().await?;
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT pr.user_id, u.status FROM password_resets pr JOIN users u ON u.id=pr.user_id WHERE pr.token_hash=? AND pr.used_at IS NULL AND pr.expires_at>? FOR UPDATE",
+    )
+    .bind(&token_hash)
+    .bind(current)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((uid, status)) = row else {
+        return Err(ApiError::bad("Invalid or expired password reset token"));
+    };
+    check_account_status(&status)?;
+
+    sqlx::query("UPDATE users SET password_hash=? WHERE id=?")
+        .bind(&new_hash)
+        .bind(&uid)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE password_resets SET used_at=? WHERE token_hash=?")
+        .bind(current)
+        .bind(&token_hash)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM user_sessions WHERE user_id=?")
+        .bind(&uid)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id=?")
+        .bind(&uid)
+        .execute(&mut *tx)
+        .await?;
+    audit(
+        &mut tx,
+        &uid,
+        "auth.password_reset",
+        &uid,
+        serde_json::json!({"sessions_revoked": true}),
+    )
+    .await?;
+    tx.commit().await?;
+
+    Ok(Json(Acknowledged { ok: true }))
 }

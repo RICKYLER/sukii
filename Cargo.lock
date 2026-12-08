@@ -5993,8 +5993,10 @@ name = "suki-landing"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
+ "suki-shared",
  "tokio",
  "tower-http 0.7.1",
  "tracing",
