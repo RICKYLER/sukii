@@ -121,7 +121,7 @@ pub struct InitializeRegistry<'info> {
         init,
         payer = authority,
         space = 8 + AuditRegistry::INIT_SPACE,
-        seeds = [REGISTRY_SEED, args.app_id.as_ref()],
+        seeds = [REGISTRY_SEED, app_id.as_ref()],
         bump
     )]
     pub registry: Account<'info, AuditRegistry>,
