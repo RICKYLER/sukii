@@ -27,7 +27,7 @@ No customer personal data or private payment evidence belongs in public on-chain
 
 ### Critical — No backend event pipeline is implemented by this scaffold
 
-The program alone cannot provide end-to-end audit guarantees. Business transitions must insert audit events and outbox rows in the same MariaDB transaction as the business write.
+The program alone cannot provide end-to-end audit guarantees. Business transitions must insert audit events and outbox rows in the same database transaction as the business write.
 
 **Required:** integrate all supported state transitions; add rollback, duplicate-request, concurrent-worker, and restart tests. Do not claim all business events are anchored until coverage is demonstrated.
 
@@ -63,9 +63,9 @@ A successful RPC send response is not proof of finalization.
 
 ### Medium — Program authority and initialization need operational protection
 
-The registry initializer and submitter authority define who can write the audit log.
+The first registry initializer is now restricted by an on-chain address constraint to the reviewed `INITIAL_AUTHORITY` public key in `programs/suki-audit/src/lib.rs`. A random signer cannot claim an uninitialized deterministic registry PDA. The initializer becomes the initial submitter authority; subsequent rotation is permitted only through `rotate_authority` signed by the current registry authority.
 
-**Required:** initialize once with a controlled authority; use a dedicated fee payer/submitter; rotate authority through an explicit, audited procedure; secure the upgrade authority. Test unauthorized callers and reinitialization.
+**Required:** keep the initializer private key out of source control, mobile clients, and API logs; use a dedicated signer; audit every authority rotation; separately secure and verify the program upgrade authority. A source-level allowlist does not prove that a deployed program or live cluster uses the reviewed code.
 
 ### Medium — Database immutability is not enforced by blockchain alone
 
@@ -88,15 +88,15 @@ Unbounded batching, retry loops, or an exposed signer can waste RPC capacity and
 ## Program-specific review checklist
 
 - [ ] Program ID replaced with generated deployment keypair address.
-- [ ] Anchor build and tests pass with pinned compatible tool versions.
-- [ ] Unauthorized submitter rejected.
-- [ ] Registry cannot be initialized twice.
+- [ ] Anchor build and Rust program tests pass with pinned compatible tool versions.
+- [ ] Unauthorized registry initialization is rejected by the fixed initializer address constraint.
+- [ ] An existing registry PDA cannot be initialized again.
+- [ ] Authority rotation rejects non-authorities and succeeds for the current authority.
 - [ ] Wrong sequence rejected.
 - [ ] Wrong previous root rejected.
 - [ ] Duplicate batch PDA rejected.
 - [ ] Zero root and invalid event count rejected.
 - [ ] Application ID and schema version validated.
-- [ ] Authority rotation tested and audited.
 - [ ] Upgrade authority secured and documented.
 - [ ] Devnet deployment independently inspected before mainnet.
 
@@ -118,10 +118,10 @@ Unbounded batching, retry loops, or an exposed signer can waste RPC capacity and
 
 ## Validation status
 
-No build, test, migration, Devnet deployment, or live security test is claimed by this document. These checks must be run in a configured development environment and their results attached to the pull request.
+The source change and regression tests are prepared on a feature branch. Build/test results must be confirmed by CI before merge. No Devnet deployment, Mainnet deployment, or live security test is claimed by this document.
 
 ## Review conclusion
 
 **Recommendation: proceed on a feature branch; do not merge or deploy to Mainnet yet.**
 
-The narrow on-chain registry and isolated migration are a reasonable starting point. The largest remaining risk is the not-yet-implemented end-to-end backend pipeline and its transactional guarantees. Require an independent review of the complete implementation before production use.
+The registry initializer restriction is a focused remediation for the first-initialization takeover finding. The larger on-chain audit pipeline and deployment-specific controls remain separate production-readiness work.

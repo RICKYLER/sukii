@@ -2,6 +2,9 @@ use anchor_lang::prelude::*;
 
 declare_id!("9y9LBLNuQ9kjCaLEkQqAx8RUFvYDHWwzMTDU3nde4J4H");
 
+/// Only this signer may create a registry PDA for the first time.
+pub const INITIAL_AUTHORITY: Pubkey = pubkey!("7uap5HSogf7jm6zjX2ZBBHuWRe41DkA1tcBVs1bQDMh");
+
 const REGISTRY_SEED: &[u8] = b"suki_audit_registry";
 const BATCH_SEED: &[u8] = b"suki_audit_batch";
 const MAX_EVENTS_PER_BATCH: u32 = 10_000;
@@ -10,10 +13,7 @@ const MAX_EVENTS_PER_BATCH: u32 = 10_000;
 pub mod suki_audit {
     use super::*;
 
-    pub fn initialize_registry(
-        ctx: Context<InitializeRegistry>,
-        app_id: [u8; 32],
-    ) -> Result<()> {
+    pub fn initialize_registry(ctx: Context<InitializeRegistry>, app_id: [u8; 32]) -> Result<()> {
         let registry = &mut ctx.accounts.registry;
         registry.app_id = app_id;
         registry.authority = ctx.accounts.authority.key();
@@ -29,16 +29,16 @@ pub mod suki_audit {
         Ok(())
     }
 
-    pub fn anchor_batch(
-        ctx: Context<AnchorBatch>,
-        app_id: [u8; 32],
-        sequence: u64,
-        batch_id: [u8; 32],
-        merkle_root: [u8; 32],
-        previous_root: [u8; 32],
-        event_count: u32,
-        schema_version: u16,
-    ) -> Result<()> {
+    pub fn anchor_batch(ctx: Context<AnchorBatch>, args: AnchorBatchArgs) -> Result<()> {
+        let AnchorBatchArgs {
+            app_id,
+            sequence,
+            batch_id,
+            merkle_root,
+            previous_root,
+            event_count,
+            schema_version,
+        } = args;
         require!(merkle_root != [0; 32], AuditError::ZeroMerkleRoot);
         require!(event_count > 0, AuditError::EmptyBatch);
         require!(
@@ -94,10 +94,7 @@ pub mod suki_audit {
         Ok(())
     }
 
-    pub fn rotate_authority(
-        ctx: Context<RotateAuthority>,
-        new_authority: Pubkey,
-    ) -> Result<()> {
+    pub fn rotate_authority(ctx: Context<RotateAuthority>, new_authority: Pubkey) -> Result<()> {
         require!(
             new_authority != Pubkey::default(),
             AuditError::InvalidAuthority
@@ -128,17 +125,28 @@ pub struct InitializeRegistry<'info> {
         bump
     )]
     pub registry: Account<'info, AuditRegistry>,
-    #[account(mut)]
+    #[account(mut, address = INITIAL_AUTHORITY @ AuditError::Unauthorized)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
 }
 
+#[derive(AnchorSerialize, AnchorDeserialize)]
+pub struct AnchorBatchArgs {
+    pub app_id: [u8; 32],
+    pub sequence: u64,
+    pub batch_id: [u8; 32],
+    pub merkle_root: [u8; 32],
+    pub previous_root: [u8; 32],
+    pub event_count: u32,
+    pub schema_version: u16,
+}
+
 #[derive(Accounts)]
-#[instruction(app_id: [u8; 32], sequence: u64)]
+#[instruction(args: AnchorBatchArgs)]
 pub struct AnchorBatch<'info> {
     #[account(
         mut,
-        seeds = [REGISTRY_SEED, app_id.as_ref()],
+        seeds = [REGISTRY_SEED, args.app_id.as_ref()],
         bump = registry.bump,
         has_one = authority @ AuditError::Unauthorized
     )]
@@ -147,7 +155,7 @@ pub struct AnchorBatch<'info> {
         init,
         payer = authority,
         space = 8 + AuditBatch::INIT_SPACE,
-        seeds = [BATCH_SEED, registry.key().as_ref(), &sequence.to_le_bytes()],
+        seeds = [BATCH_SEED, registry.key().as_ref(), &args.sequence.to_le_bytes()],
         bump
     )]
     pub batch: Account<'info, AuditBatch>,

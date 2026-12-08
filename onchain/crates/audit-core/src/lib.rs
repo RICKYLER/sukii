@@ -116,10 +116,7 @@ pub struct ProofNode {
 }
 
 /// Builds an inclusion proof for the commitment at the given leaf index.
-pub fn merkle_proof(
-    commitments: &[Hash],
-    leaf_index: usize,
-) -> Result<Vec<ProofNode>, AuditError> {
+pub fn merkle_proof(commitments: &[Hash], leaf_index: usize) -> Result<Vec<ProofNode>, AuditError> {
     if commitments.is_empty() || leaf_index >= commitments.len() {
         return Err(AuditError::InvalidProof);
     }
@@ -129,7 +126,7 @@ pub fn merkle_proof(
     let mut proof = Vec::new();
 
     while level.len() > 1 {
-        let sibling_index = if index % 2 == 0 {
+        let sibling_index = if index.is_multiple_of(2) {
             (index + 1).min(level.len() - 1)
         } else {
             index - 1
@@ -153,11 +150,7 @@ pub fn merkle_proof(
     Ok(proof)
 }
 
-pub fn verify_merkle_proof(
-    commitment: &Hash,
-    proof: &[ProofNode],
-    expected_root: &Hash,
-) -> bool {
+pub fn verify_merkle_proof(commitment: &Hash, proof: &[ProofNode], expected_root: &Hash) -> bool {
     let mut current = merkle_leaf(commitment);
 
     for node in proof {
