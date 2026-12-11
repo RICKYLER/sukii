@@ -10,6 +10,7 @@ pub mod media;
 pub mod oauth;
 pub mod orders;
 pub mod payments;
+pub mod product_photos;
 pub mod protected;
 pub mod realtime;
 pub mod reviews;
@@ -253,6 +254,15 @@ pub fn router(s: App) -> Router {
         )
         .route("/api/products", get(catalog::list).post(catalog::create))
         .route("/api/products/{id}", put(catalog::update))
+        .route("/api/products/{id}/photos", get(product_photos::list))
+        .route(
+            "/api/vendor/goods/{id}/photos/{photo_id}/cover",
+            put(product_photos::set_cover),
+        )
+        .route(
+            "/api/vendor/goods/{id}/photos/{photo_id}",
+            axum::routing::delete(product_photos::remove),
+        )
         .route(
             "/api/products/{id}/availability",
             patch(catalog::availability),
@@ -278,7 +288,7 @@ pub fn router(s: App) -> Router {
             get(customer_media::list_order_evidence),
         )
         .route(
-            "/api/orders/{order_id}/evidence/{evidence_id}",
+            "/api/orders/{id}/evidence/{evidence_id}",
             get(customer_media::order_evidence_photo),
         )
         .route("/api/orders/{id}", get(orders::detail))
@@ -371,12 +381,13 @@ pub fn router(s: App) -> Router {
                 .route("/api/upload/products/{id}", post(media::upload_product))
                 .route("/api/vendor/goods", post(media::create))
                 .route("/api/vendor/goods/{id}", put(media::edit))
+                .route("/api/vendor/goods/{id}/photos", post(product_photos::add))
                 .route(
                     "/api/customer/product-requests",
                     post(customer_media::create_product_request),
                 )
                 .route(
-                    "/api/orders/{order_id}/evidence",
+                    "/api/orders/{id}/evidence",
                     post(customer_media::upload_order_evidence),
                 )
                 .layer(DefaultBodyLimit::max(

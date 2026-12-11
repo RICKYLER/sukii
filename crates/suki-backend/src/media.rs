@@ -3,7 +3,10 @@ use axum::{
     extract::{Multipart, Path, State},
     http::header,
 };
-use image::{ImageFormat, ImageReader, Limits};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, Rgb, RgbImage,
+    codecs::jpeg::JpegEncoder, imageops::FilterType,
+};
 use std::io::Cursor;
 use suki_shared::catalog::{CreateProductDto, MAX_PHOTO_BYTES, UpdatePriceDto};
 
@@ -47,7 +50,13 @@ pub async fn photo(State(s): State<App>, Path(name): Path<String>) -> Result<imp
         }
         Err(error) => return Err(storage_error(error)),
     };
-    Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes))
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+        ],
+        bytes,
+    ))
 }
 
 pub async fn create(
@@ -119,6 +128,7 @@ async fn mutate(s: App, u: User, pid: Option<i64>, mut multipart: Multipart) -> 
     }
     let input = product.ok_or(ApiError::bad("Product details are required"))?;
     let name = text(&input.name, 2, 120)?;
+    let name_for_alt = name.clone();
     let description = text(&input.description, 0, 4000)?;
     let unit = text(&input.unit, 1, 30)?;
     let category = text(&input.category, 2, 80)?;
@@ -198,6 +208,7 @@ async fn mutate(s: App, u: User, pid: Option<i64>, mut multipart: Multipart) -> 
                 .bind(object_id).bind(&u.id).bind(product_id).bind(key).bind(public_url).bind(now()).execute(&mut *tx).await?;
             sqlx::query("UPDATE products SET image_url=? WHERE id=? AND vendor_id=?")
                 .bind(public_url).bind(product_id).bind(&u.id).execute(&mut *tx).await?;
+            crate::product_photos::replace_cover(&mut tx, product_id as i64, &u.id, object_id, &name_for_alt).await?;
         }
         audit(&mut tx, &u.id, if pid.is_some() {"product.edit"} else {"product.create"}, &product_id.to_string(), json!({"price_centavos":input.price_centavos})).await?;
         Ok(product_id)
@@ -211,9 +222,82 @@ async fn mutate(s: App, u: User, pid: Option<i64>, mut multipart: Multipart) -> 
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PhotoProfile {
+    Product,
+    Avatar,
+    Evidence,
+}
+
+impl PhotoProfile {
+    const fn max_dimension(self) -> u32 {
+        match self {
+            Self::Product | Self::Evidence => 1200,
+            Self::Avatar => 512,
+        }
+    }
+
+    const fn quality(self) -> u8 {
+        match self {
+            Self::Product => 82,
+            Self::Avatar => 80,
+            Self::Evidence => 78,
+        }
+    }
+
+    const fn fallback_quality(self) -> u8 {
+        match self {
+            Self::Product => 72,
+            Self::Avatar => 70,
+            Self::Evidence => 68,
+        }
+    }
+
+    const fn target_bytes(self) -> usize {
+        match self {
+            Self::Product => 320 * 1024,
+            Self::Avatar => 96 * 1024,
+            Self::Evidence => 280 * 1024,
+        }
+    }
+}
+
+fn flatten_to_rgb8(image: DynamicImage) -> RgbImage {
+    if !image.color().has_alpha() {
+        return image.into_rgb8();
+    }
+    let rgba = image.into_rgba8();
+    let (width, height) = rgba.dimensions();
+    let mut rgb = RgbImage::new(width, height);
+    for (x, y, px) in rgba.enumerate_pixels() {
+        let alpha = px[3] as u16;
+        let inv = 255 - alpha;
+        let r = ((px[0] as u16 * alpha + 255 * inv + 127) / 255) as u8;
+        let g = ((px[1] as u16 * alpha + 255 * inv + 127) / 255) as u8;
+        let b = ((px[2] as u16 * alpha + 255 * inv + 127) / 255) as u8;
+        rgb.put_pixel(x, y, Rgb([r, g, b]));
+    }
+    rgb
+}
+
+fn encode_jpeg(rgb: &RgbImage, quality: u8) -> std::result::Result<Vec<u8>, image::ImageError> {
+    let mut out = Vec::new();
+    let encoder = JpegEncoder::new_with_quality(&mut out, quality);
+    rgb.write_with_encoder(encoder)?;
+    Ok(out)
+}
+
 pub(crate) async fn sanitize(
     bytes: Vec<u8>,
     upload: tokio::sync::SemaphorePermit<'static>,
+) -> Result<Vec<u8>> {
+    sanitize_with_profile(bytes, upload, PhotoProfile::Product).await
+}
+
+pub(crate) async fn sanitize_with_profile(
+    bytes: Vec<u8>,
+    upload: tokio::sync::SemaphorePermit<'static>,
+    profile: PhotoProfile,
 ) -> Result<Vec<u8>> {
     tokio::task::spawn_blocking(move || {
         let _upload = upload;
@@ -235,18 +319,24 @@ pub(crate) async fn sanitize(
         limits.max_image_height = Some(4096);
         limits.max_alloc = Some(96 * 1024 * 1024);
         reader.limits(limits);
-        let image = reader.decode().map_err(|_| invalid())?;
-        let image = if image.width() > 1600 || image.height() > 1600 {
-            image.thumbnail(1600, 1600)
-        } else {
-            image
+
+        let mut decoder = reader.into_decoder().map_err(|_| invalid())?;
+        let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let mut image = DynamicImage::from_decoder(decoder).map_err(|_| invalid())?;
+        image.apply_orientation(orientation);
+
+        let max_dim = profile.max_dimension();
+        if image.width() > max_dim || image.height() > max_dim {
+            image = image.resize(max_dim, max_dim, FilterType::Lanczos3);
         }
-        .into_rgb8();
-        let mut encoded = Cursor::new(Vec::new());
-        image
-            .write_to(&mut encoded, ImageFormat::Jpeg)
-            .map_err(|_| invalid())?;
-        let encoded = encoded.into_inner();
+        let rgb = flatten_to_rgb8(image);
+        let mut encoded = encode_jpeg(&rgb, profile.quality()).map_err(|_| invalid())?;
+        if encoded.len() > profile.target_bytes() {
+            let tighter = encode_jpeg(&rgb, profile.fallback_quality()).map_err(|_| invalid())?;
+            if tighter.len() < encoded.len() {
+                encoded = tighter;
+            }
+        }
         if encoded.len() > MAX_PHOTO_BYTES {
             return Err(invalid());
         }
@@ -293,7 +383,7 @@ pub async fn avatar(
     {
         return Err(ApiError::bad("Unexpected upload field"));
     }
-    let bytes = sanitize(bytes.to_vec(), permit).await?;
+    let bytes = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await?;
     let object_id = id();
     let key = format!("images/{object_id}.jpg");
     let r2 = s.r2.as_ref().ok_or(ApiError(
@@ -358,7 +448,7 @@ pub async fn upload_product(
     {
         return Err(ApiError::bad("Unexpected upload field"));
     }
-    let bytes = sanitize(bytes.to_vec(), permit).await?;
+    let bytes = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await?;
     let object_id = id();
     let key = format!("images/{object_id}.jpg");
     let r2 = s.r2.as_ref().ok_or(ApiError(
@@ -386,6 +476,11 @@ pub async fn upload_product(
         .bind(&u.id)
         .execute(&mut *tx)
         .await?;
+    let alt: String = sqlx::query_scalar("SELECT name FROM products WHERE id=?")
+        .bind(pid)
+        .fetch_one(&mut *tx)
+        .await?;
+    crate::product_photos::replace_cover(&mut tx, pid, &u.id, &object_id, &alt).await?;
     audit(&mut tx, &u.id, "product.photo", &pid.to_string(), json!({})).await?;
     tx.commit().await?;
     Ok(Json(json!({"image": image})))
@@ -439,4 +534,45 @@ pub async fn change_price(
     .await?;
     tx.commit().await?;
     Ok(Json(Acknowledged { ok: true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageBuffer, Rgba};
+
+    #[tokio::test]
+    async fn transparent_png_composites_onto_white_and_resizes_to_profile() {
+        let mut img: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::new(2400, 1600);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            *px = if x < 1200 && y < 800 {
+                Rgba([0, 0, 0, 0])
+            } else {
+                Rgba([20, 140, 120, 255])
+            };
+        }
+        let mut png_bytes = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(img)
+            .write_to(&mut png_bytes, ImageFormat::Png)
+            .expect("encode png");
+        let raw = png_bytes.into_inner();
+
+        let permit = UPLOADS.acquire().await.expect("upload permit");
+        let product_out = sanitize_with_profile(raw.clone(), permit, PhotoProfile::Product)
+            .await
+            .expect("product sanitize");
+        let decoded_product = image::load_from_memory(&product_out).expect("decode product jpeg");
+        assert_eq!(decoded_product.width(), 1200);
+        assert_eq!(decoded_product.height(), 800);
+        let corner = decoded_product.to_rgb8().get_pixel(10, 10).0;
+        assert!(corner[0] > 245 && corner[1] > 245 && corner[2] > 245, "transparent pixel must flatten to white, got {corner:?}");
+
+        let permit2 = UPLOADS.acquire().await.expect("avatar permit");
+        let avatar_out = sanitize_with_profile(raw, permit2, PhotoProfile::Avatar)
+            .await
+            .expect("avatar sanitize");
+        let decoded_avatar = image::load_from_memory(&avatar_out).expect("decode avatar jpeg");
+        assert_eq!(decoded_avatar.width(), 512);
+        assert!(avatar_out.len() < product_out.len());
+    }
 }

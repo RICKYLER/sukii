@@ -180,6 +180,7 @@ impl R2 {
             .bucket(&self.bucket)
             .key(key)
             .content_type("image/jpeg")
+            .cache_control("public, max-age=31536000, immutable")
             .body(ByteStream::from(data))
             .send()
             .await

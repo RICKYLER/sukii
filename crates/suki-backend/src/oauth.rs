@@ -340,6 +340,13 @@ pub async fn google_callback(
     let session_resp = crate::sessions::issue(&s, &uid, &headers, &attempt_key).await?;
     let mut out_headers = HeaderMap::new();
     for val in session_resp.headers().get_all(SET_COOKIE) {
+        if let Ok(raw) = val.to_str() {
+            let rewritten = raw.replacen("; Path=/api/auth;", "; Path=/;", 1);
+            if let Ok(hv) = HeaderValue::from_str(&rewritten) {
+                out_headers.append(SET_COOKIE, hv);
+                continue;
+            }
+        }
         out_headers.append(SET_COOKIE, val.clone());
     }
     let secure = if s.secure_cookies { "; Secure" } else { "" };

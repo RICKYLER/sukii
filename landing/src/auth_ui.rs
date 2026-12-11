@@ -327,10 +327,30 @@ pub fn render_account_page(session: &SessionAccount) -> String {
         "Standard Bankerohan access"
     };
 
+    let arrow = render_arrow_svg();
+    let primary_cta = if session.admin_access || (acc.role == "admin" && acc.status == "active") {
+        format!(r##"<a class="btn btn--primary" href="/admin">Open Admin Console {arrow}</a>"##)
+    } else if acc.role == "customer" {
+        format!(r##"<a class="btn btn--primary" href="/customer">Open Customer Portal {arrow}</a>"##)
+    } else if acc.role == "vendor" && acc.status == "active" {
+        format!(r##"<a class="btn btn--primary" href="/vendor">Open Vendor Stall {arrow}</a>"##)
+    } else if acc.role == "courier" && acc.status == "active" {
+        format!(r##"<a class="btn btn--primary" href="/rider">Open Rider Dispatch {arrow}</a>"##)
+    } else {
+        format!(r##"<a class="btn btn--primary" href="/#calculator">Open morning calculator {arrow}</a>"##)
+    };
+
+    let pending_vendor_note = if acc.role == "vendor" && acc.status != "active" {
+        r##"<p class="form__status is-ok" role="status">Your Bankerohan vendor stall application is pending administrator approval. Once activated, you can open your Vendor Stall portal here.</p>"##
+    } else {
+        ""
+    };
+
     let card = format!(
         r##"<div class="account-summary">
     <span class="t-label muted">Signed in account</span>
     <h2>{name}</h2>
+    {pending_vendor_note}
     <dl class="account-dl">
         <div><dt>Email</dt><dd>{email}</dd></div>
         <div><dt>Role</dt><dd>{role}</dd></div>
@@ -338,7 +358,7 @@ pub fn render_account_page(session: &SessionAccount) -> String {
         <div><dt>Access</dt><dd>{admin_note}</dd></div>
     </dl>
     <div class="btn-row">
-        <a class="btn btn--primary" href="/#calculator">Open morning calculator {arrow}</a>
+        {primary_cta}
         <form method="post" action="/logout">
             <button type="submit" class="btn btn--secondary">Sign out</button>
         </form>
@@ -349,7 +369,7 @@ pub fn render_account_page(session: &SessionAccount) -> String {
         role = escape_html(&acc.role),
         status = escape_html(&acc.status),
         admin_note = admin_note,
-        arrow = render_arrow_svg(),
+        primary_cta = primary_cta,
     );
 
     render_auth_shell(

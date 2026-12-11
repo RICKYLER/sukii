@@ -3,6 +3,7 @@ name = "suki-backend"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+default-run = "suki-api"
 
 [lib]
 name = "suki_api"

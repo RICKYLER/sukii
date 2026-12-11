@@ -1,5 +1,6 @@
 /target/
 .env*
+.account
 !crates/suki-backend/.env.example
 /crates/suki-mobile/.gradle/
 .dioxus/

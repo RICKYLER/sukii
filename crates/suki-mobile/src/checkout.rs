@@ -164,10 +164,49 @@ pub fn Basket() -> Element {
                                     }
                                 }
                             }
+                            label { "Davao area preset"
+                                select {
+                                    onchange: move |event| {
+                                        let coords = match event.value().as_str() {
+                                            "poblacion" => Some((7.0731, 125.6128)),
+                                            "bajada" => Some((7.0865, 125.6140)),
+                                            "matina" => Some((7.0566, 125.5880)),
+                                            "maa" => Some((7.0850, 125.5810)),
+                                            "buhangin" => Some((7.1056, 125.6230)),
+                                            "lanang" => Some((7.0994, 125.6373)),
+                                            "toril" => Some((7.0186, 125.4975)),
+                                            _ => None,
+                                        };
+                                        if let Some((lat, lng)) = coords {
+                                            latitude.set(format!("{lat:.5}"));
+                                            longitude.set(format!("{lng:.5}"));
+                                            quote.set(None);
+                                        }
+                                    },
+                                    option { value: "", "Choose a Davao area to center map" }
+                                    option { value: "poblacion", "Poblacion (Downtown Davao)" }
+                                    option { value: "bajada", "Bajada / J.P. Laurel Ave" }
+                                    option { value: "matina", "Matina Crossing & Aplaya" }
+                                    option { value: "maa", "Maa / Diversion Road" }
+                                    option { value: "buhangin", "Buhangin / Indangan" }
+                                    option { value: "lanang", "Lanang / Sasa" }
+                                    option { value: "toril", "Toril Poblacion" }
+                                }
+                            }
                             label { "Delivery address" input { required: true, minlength: "10", maxlength: "500", value: "{address}", oninput: move |e| { address.set(e.value()); quote.set(None); } } }
                             div { class: "field-pair",
                                 label { "Latitude" input { required: true, inputmode: "decimal", value: "{latitude}", oninput: move |e| { latitude.set(e.value()); quote.set(None); } } }
                                 label { "Longitude" input { required: true, inputmode: "decimal", value: "{longitude}", oninput: move |e| { longitude.set(e.value()); quote.set(None); } } }
+                            }
+                            if let (Ok(plat), Ok(plng)) = (latitude().parse::<f64>(), longitude().parse::<f64>()) {
+                                if plat.is_finite() && plng.is_finite() {
+                                    crate::map::PureRustMap {
+                                        pickup: (suki_shared::delivery::BANKEROHAN_LAT, suki_shared::delivery::BANKEROHAN_LNG),
+                                        destination: (plat, plng),
+                                        rider: None,
+                                    }
+                                    p { class: "map-legend", "🟠 Bankerohan Pickup   🔴 Your Delivery Pin" }
+                                }
                             }
                             button { r#type: "submit", disabled: !single_vendor || !valid_weight || has_changes, "Get Bankerohan delivery quote" }
                         }

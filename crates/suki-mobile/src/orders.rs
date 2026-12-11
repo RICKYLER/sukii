@@ -223,39 +223,130 @@ pub fn OrderScreen(id: String) -> Element {
     let data = (detail)();
     let position = (location)();
     let user = (state.account)();
+    let is_rider_only = user
+        .as_ref()
+        .is_some_and(|u| u.has_role(Role::Rider) && !u.has_role(Role::Admin));
+    let shell_class = if is_rider_only { "rider-order-shell" } else { "" };
+    let rider_total_due = data.as_ref().map(|d| {
+        d.order
+            .final_goods_centavos
+            .unwrap_or(d.order.goods_subtotal_centavos)
+            + d.order.delivery_fee_centavos
+    }).unwrap_or_default();
+    let rider_nav_url = data
+        .as_ref()
+        .map(|d| {
+            format!(
+                "https://www.google.com/maps/dir/?api=1&destination={:.5},{:.5}",
+                d.order.lat, d.order.lng
+            )
+        })
+        .unwrap_or_default();
     rsx! {
-        button { class: "quiet", onclick: move |_| state.active_order.set(None), "← All orders" }
+        div { class: "{shell_class}",
+        button { class: "quiet rider-back-btn", onclick: move |_| state.active_order.set(None), "← All orders" }
         if !(problem)().is_empty() { p { class: "notice", role: "alert", "{problem}" } }
         if let Some(data) = data {
-            section { class: "panel",
-                p { class: "eyebrow", "MARKET ORDER" }
-                h1 { "Order {short(&data.order.id)}" }
-                strong { class: "badge", "{label(&data.order.status)}" }
-                if data.snapshot.is_none() {
-                p { "{suki_shared::addresses::display_address_text(&data.order.address)}" }
-                for item in data.items.iter() {
-                    div { class: "line", key: "{item.id}",
-                        span { "{item.name} × {quantity(item.quantity_milli)} {item.unit}" }
-                        strong { "{peso(item.estimated_cost_centavos)}" }
+            if is_rider_only {
+                section { class: "panel rider-order-summary",
+                    div { class: "rider-card-top",
+                        span { class: "rider-order-code", "ORDER #{short(&data.order.id)}" }
+                        strong { class: "badge", "{label(&data.order.status)}" }
+                    }
+                    h1 { class: "rider-order-title", "{suki_shared::addresses::display_address_text(&data.order.address)}" }
+                    div { class: "rider-meta",
+                        if data.order.is_cod() && data.order.payment_status == "cod_pending" {
+                            span { class: "rider-meta-chip rider-meta-chip--cod", "Collect {peso(rider_total_due)} cash" }
+                        } else if data.order.is_cod() {
+                            span { class: "rider-meta-chip rider-meta-chip--paid", "COD collected" }
+                        } else if data.order.payment_status == "paid" {
+                            span { class: "rider-meta-chip rider-meta-chip--paid", "Prepaid · GCash" }
+                        } else {
+                            span { class: "rider-meta-chip", "GCash · {label(&data.order.payment_status)}" }
+                        }
+                        span { class: "rider-meta-chip", "{data.order.distance_meters as f64 / 1000.0:.1} km" }
+                        span { class: "rider-meta-chip rider-meta-chip--total", "Total {peso(rider_total_due)}" }
+                    }
+                    div { class: "rider-summary-actions",
+                        a {
+                            class: "rider-nav-btn",
+                            href: "{rider_nav_url}",
+                            target: "_blank",
+                            rel: "noopener noreferrer",
+                            "Navigate in Maps"
+                        }
                     }
                 }
-                div { class: "line", span { "Estimated goods" } strong { "{peso(data.order.goods_subtotal_centavos)}" } }
-                div { class: "line", span { "Delivery" } strong { "{peso(data.order.delivery_fee_centavos)}" } }
-                div { class: "line totals", span { "Estimated total" } strong { "{peso(data.order.estimated_total_centavos)}" } }
+                if let Some(account) = user.clone() {
+                    crate::staff::StaffOrder { data: data.clone(), account, detail }
                 }
-                if let Some(final_goods) = data.order.final_goods_centavos {
-                    p { "Final goods: {peso(final_goods)}" }
+                if user.as_ref().is_some_and(|u| {
+                    data.order.courier_id.as_deref() == Some(&u.id)
+                        && !matches!(data.order.status.as_str(), "delivered" | "completed" | "canceled")
+                }) {
+                    crate::tracking::LiveMap { order: data.order.clone(), location }
+                }
+                if data.order.status == "out_for_delivery"
+                    && user.as_ref().is_some_and(|u| data.order.courier_id.as_deref() == Some(&u.id))
+                {
+                    section { class: "panel rider-gps-panel",
+                        div { class: "line",
+                            h2 { "Live courier GPS" }
+                            small { "{connection}" }
+                        }
+                        if let Some(position) = position.clone() {
+                            p { class: "muted", "Last pin: {position.lat:.5}, {position.lng:.5} · {davao_date(position.reported_at)}"
+                                if now() - position.reported_at > 15 { " (stale)" }
+                            }
+                        } else {
+                            p { class: "muted", "Waiting for your first GPS broadcast." }
+                        }
+                        CourierReport { path: path.clone() }
+                    }
+                }
+            }
+            if !is_rider_only {
+                section { class: "panel",
+                    p { class: "eyebrow", "MARKET ORDER" }
+                    h1 { "Order {short(&data.order.id)}" }
+                    strong { class: "badge", "{label(&data.order.status)}" }
+                    if data.snapshot.is_none() {
+                    p { "{suki_shared::addresses::display_address_text(&data.order.address)}" }
+                    for item in data.items.iter() {
+                        div { class: "line", key: "{item.id}",
+                            span { "{item.name} × {quantity(item.quantity_milli)} {item.unit}" }
+                            strong { "{peso(item.estimated_cost_centavos)}" }
+                        }
+                    }
+                    div { class: "line", span { "Estimated goods" } strong { "{peso(data.order.goods_subtotal_centavos)}" } }
+                    div { class: "line", span { "Delivery" } strong { "{peso(data.order.delivery_fee_centavos)}" } }
+                    div { class: "line totals", span { "Estimated total" } strong { "{peso(data.order.estimated_total_centavos)}" } }
+                    }
+                    if let Some(final_goods) = data.order.final_goods_centavos {
+                        p { "Final goods: {peso(final_goods)}" }
+                    }
                 }
             }
             if let Some(snapshot) = &data.snapshot {
-                CheckoutReceipt { snapshot: snapshot.clone(), order_id: data.order.id.clone(), payment_status: data.order.payment_status.clone() }
+                if is_rider_only {
+                    details { class: "panel rider-disclosure",
+                        summary { "Order items & checkout receipt ({data.items.len()} items)" }
+                        CheckoutReceipt { snapshot: snapshot.clone(), order_id: data.order.id.clone(), payment_status: data.order.payment_status.clone() }
+                    }
+                } else {
+                    CheckoutReceipt { snapshot: snapshot.clone(), order_id: data.order.id.clone(), payment_status: data.order.payment_status.clone() }
+                }
             }
-            Payment { data: data.clone(), path: path.clone(), detail }
+            if !is_rider_only {
+                Payment { data: data.clone(), path: path.clone(), detail }
+            }
             if user.as_ref().is_some_and(|account| account.has_role(Role::Customer)) {
                 OrderEvidenceUpload { order_id: data.order.id.clone() }
             }
-            if let Some(account) = user.clone().filter(|u| u.has_role(Role::Admin) || u.has_role(Role::Rider)) {
-                crate::staff::StaffOrder { data: data.clone(), account, detail }
+            if !is_rider_only {
+                if let Some(account) = user.clone().filter(|u| u.has_role(Role::Admin) || u.has_role(Role::Rider)) {
+                    crate::staff::StaffOrder { data: data.clone(), account, detail }
+                }
             }
             if user.as_ref().is_some_and(|u| u.has_role(Role::Customer))
                 && matches!(data.order.status.as_str(), "awaiting_payment" | "payment_verification" | "paid" | "confirmed")
@@ -276,28 +367,44 @@ pub fn OrderScreen(id: String) -> Element {
                         description: format!("{} at {} per unit", quantity(row.3), peso(row.4)) }
                 }
             }
-            section { class: "panel",
-                div { class: "line", h2 { "Delivery timeline" } small { "{connection}" } }
-                ol { class: "timeline",
-                    for (index, (status, _, timestamp)) in data.history.iter().enumerate() {
-                        li { key: "{index}", strong { "{label(status)}" } " · {davao_date(*timestamp)}" }
+            if is_rider_only {
+                details { class: "panel rider-disclosure",
+                    summary { "Delivery timeline ({data.history.len()} events)" }
+                    ol { class: "timeline",
+                        for (index, (status, _, timestamp)) in data.history.iter().enumerate() {
+                            li { key: "{index}", strong { "{label(status)}" } " · {davao_date(*timestamp)}" }
+                        }
                     }
                 }
-                if data.order.status == "out_for_delivery" {
-                    if let Some(position) = position {
-                        p { "Courier location: {position.lat:.5}, {position.lng:.5}" }
-                        p { class: "muted", "Reported {davao_date(position.reported_at)}"
-                            if now() - position.reported_at > 15 { " · Last report is stale" }
+            } else {
+                section { class: "panel",
+                    div { class: "line", h2 { "Delivery timeline" } small { "{connection}" } }
+                    ol { class: "timeline",
+                        for (index, (status, _, timestamp)) in data.history.iter().enumerate() {
+                            li { key: "{index}", strong { "{label(status)}" } " · {davao_date(*timestamp)}" }
                         }
-                    } else {
-                        p { "Waiting for a courier location report." }
                     }
-                    if user.as_ref().is_some_and(|u| data.order.courier_id.as_deref() == Some(&u.id) && (u.has_role(Role::Rider) || u.has_role(Role::Admin))) {
-                        CourierReport { path: path.clone() }
+                    if data.order.status == "out_for_delivery" {
+                        if let Some(position) = position {
+                            p { "Courier location: {position.lat:.5}, {position.lng:.5}" }
+                            p { class: "muted", "Reported {davao_date(position.reported_at)}"
+                                if now() - position.reported_at > 15 { " · Last report is stale" }
+                            }
+                        } else {
+                            p { "Waiting for a courier location report." }
+                        }
+                        if user.as_ref().is_some_and(|u| data.order.courier_id.as_deref() == Some(&u.id) && (u.has_role(Role::Rider) || u.has_role(Role::Admin))) {
+                            CourierReport { path: path.clone() }
+                        }
                     }
                 }
             }
-            if user.as_ref().is_some_and(|u| u.has_role(Role::Customer)) && data.order.status == "out_for_delivery" {
+            if !is_rider_only && user.as_ref().is_some_and(|u| {
+                u.has_role(Role::Customer) && data.order.status == "out_for_delivery"
+                    || (u.has_role(Role::Rider)
+                        && data.order.courier_id.as_deref() == Some(&u.id)
+                        && !matches!(data.order.status.as_str(), "delivered" | "completed" | "canceled"))
+            }) {
                 crate::tracking::LiveMap { order: data.order.clone(), location }
             }
             if user.as_ref().is_some_and(|u| u.has_role(Role::Customer)) && matches!(data.order.status.as_str(), "delivered" | "completed") && data.order.delivered_at.is_some() {
@@ -306,6 +413,7 @@ pub fn OrderScreen(id: String) -> Element {
             Chat { path, messages }
         } else if (problem)().is_empty() {
             p { "Loading order…" }
+        }
         }
     }
 }
@@ -481,9 +589,15 @@ pub(crate) async fn catch_up(
 #[component]
 pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>) -> Element {
     let api = use_context::<Api>();
+    let state = use_context::<State>();
     let mut text = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(String::new);
+    let is_rider = state
+        .account
+        .read()
+        .as_ref()
+        .is_some_and(|u| u.has_role(Role::Rider));
     rsx! {
         section { class: "panel",
             h2 { "Order chat" }
@@ -494,6 +608,19 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>) -> Element 
                         strong { "{message.sender_name} · " if message.sender_role == "courier" { "rider" } else { "{message.sender_role}" } } small { "{davao_date(message.created_at)}" }
                         p { "{message.content}" }
                         if message.is_legacy() { small { "Historical message · no integrity hash" } }
+                    }
+                }
+            }
+            if is_rider {
+                div { class: "rider-chat-chips", aria_label: "Quick replies",
+                    for preset in ["At Bankerohan market now", "On the way to your pin", "Arrived outside"] {
+                        button {
+                            key: "{preset}",
+                            r#type: "button",
+                            class: "rider-chip-btn",
+                            onclick: move |_| text.set(preset.to_string()),
+                            "{preset}"
+                        }
                     }
                 }
             }
@@ -789,37 +916,49 @@ fn CourierReport(path: String) -> Element {
         }
     });
     rsx! {
-        button { r#type: "button", onclick: move |_| {
-            let enabled = !sharing();
-            sharing.set(enabled);
-            status.set(if enabled { "Requesting device location…" } else { "Live location paused." }.into());
-        }, if sharing() { "Stop live GPS" } else { "Share live GPS" } }
-        form { onsubmit: move |event| {
-            event.prevent_default();
-            if busy() || sharing() { return; }
-            let (Ok(lat), Ok(lng)) = (lat().parse::<f64>(), lng().parse::<f64>()) else {
-                status.set("Enter valid coordinates.".into());
-                return;
-            };
-            if !lat.is_finite() || !lng.is_finite() {
-                status.set("Enter valid coordinates.".into());
-                return;
+        div { class: "rider-gps-controls",
+            button {
+                r#type: "button",
+                class: if sharing() { "rider-gps-toggle is-live" } else { "primary rider-gps-toggle" },
+                onclick: move |_| {
+                    let enabled = !sharing();
+                    sharing.set(enabled);
+                    status.set(if enabled { "Requesting device location…" } else { "Live location paused." }.into());
+                },
+                if sharing() { "Pause live GPS" } else { "Broadcast live GPS" }
             }
-            let api = api.clone();
-            let endpoint = format!("{path}/location");
-            busy.set(true);
-            spawn(async move {
-                let response = api.send::<PositionResult, _>(Method::PUT, &endpoint, &Position { lat, lng, ..Default::default() }).await;
-                status.set(response.map_or_else(|failure| failure.to_string(), |_| "Location reported.".into()));
-                busy.set(false);
-            });
-        },
-            div { class: "field-pair",
-                label { "Courier latitude" input { required: true, inputmode: "decimal", value: "{lat}", oninput: move |e| lat.set(e.value()) } }
-                label { "Courier longitude" input { required: true, inputmode: "decimal", value: "{lng}", oninput: move |e| lng.set(e.value()) } }
+            if !status().is_empty() {
+                p { class: "muted", role: "status", "{status}" }
             }
-            button { disabled: busy() || sharing(), "Report coordinates manually" }
-            p { role: "status", "{status}" }
+            details { class: "rider-disclosure",
+                summary { "Manual coordinates fallback" }
+                form { onsubmit: move |event| {
+                    event.prevent_default();
+                    if busy() || sharing() { return; }
+                    let (Ok(lat), Ok(lng)) = (lat().parse::<f64>(), lng().parse::<f64>()) else {
+                        status.set("Enter valid coordinates.".into());
+                        return;
+                    };
+                    if !lat.is_finite() || !lng.is_finite() {
+                        status.set("Enter valid coordinates.".into());
+                        return;
+                    }
+                    let api = api.clone();
+                    let endpoint = format!("{path}/location");
+                    busy.set(true);
+                    spawn(async move {
+                        let response = api.send::<PositionResult, _>(Method::PUT, &endpoint, &Position { lat, lng, ..Default::default() }).await;
+                        status.set(response.map_or_else(|failure| failure.to_string(), |_| "Location reported.".into()));
+                        busy.set(false);
+                    });
+                },
+                    div { class: "field-pair",
+                        label { "Latitude" input { required: true, inputmode: "decimal", value: "{lat}", oninput: move |e| lat.set(e.value()) } }
+                        label { "Longitude" input { required: true, inputmode: "decimal", value: "{lng}", oninput: move |e| lng.set(e.value()) } }
+                    }
+                    button { disabled: busy() || sharing(), "Send coordinates" }
+                }
+            }
         }
     }
 }

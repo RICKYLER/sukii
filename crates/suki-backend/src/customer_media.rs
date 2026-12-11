@@ -50,7 +50,7 @@ async fn read_photo(field: axum::extract::multipart::Field<'_>) -> Result<Vec<u8
     if bytes.is_empty() || bytes.len() > suki_shared::catalog::MAX_PHOTO_BYTES {
         return Err(ApiError::bad("Photo must be no larger than 5 MiB"));
     }
-    media::sanitize(bytes.to_vec(), permit).await
+    media::sanitize_with_profile(bytes.to_vec(), permit, media::PhotoProfile::Evidence).await
 }
 
 pub async fn create_product_request(
@@ -203,7 +203,13 @@ pub async fn product_request_photo(
     .await?
     .ok_or(ApiError(StatusCode::NOT_FOUND, "Photo not found".into()))?;
     let bytes = private_storage(&s)?.get_private(&key).await?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes))
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        bytes,
+    ))
 }
 
 pub async fn upload_order_evidence(
@@ -328,5 +334,11 @@ pub async fn order_evidence_photo(
             .await?
             .ok_or(ApiError(StatusCode::NOT_FOUND, "Photo not found".into()))?;
     let bytes = private_storage(&s)?.get_private(&key).await?;
-    Ok(([(header::CONTENT_TYPE, "image/jpeg")], bytes))
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        bytes,
+    ))
 }

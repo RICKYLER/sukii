@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use suki_shared::pricing::peso;
+use suki_shared::{pricing::peso, realtime::ChatMessage};
 
 use crate::data::{
     ComputedQuote, DavaoDistrict, MarketHub, PriceItem, get_davao_districts, get_market_hubs,
@@ -141,6 +141,326 @@ pub(crate) fn render_header(hubs: &[MarketHub]) -> String {
 </header>"##,
         menu_cards = menu_cards,
         arrow = render_arrow_svg(),
+    )
+}
+
+pub(crate) fn render_customer_header(
+    basket_count: usize,
+    order_count: usize,
+    customer_name: &str,
+    customer_email: &str,
+) -> String {
+    let trimmed_name = customer_name.trim();
+    let initials: String = trimmed_name
+        .split_whitespace()
+        .filter_map(|part| part.chars().next())
+        .take(2)
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    let initials = if initials.is_empty() {
+        "S".to_string()
+    } else {
+        initials
+    };
+    let short_name = trimmed_name.split_whitespace().next().unwrap_or("Account");
+
+    format!(
+        r##"<header class="nav">
+    <a class="skip-link" href="#cust-h">Skip to content</a>
+    <div class="wrap nav__bar">
+        <a class="nav__logo" href="/customer" aria-label="Suki Davao Customer Portal">
+            <span class="mark" aria-hidden="true"></span>
+            <span>Suki Davao</span>
+        </a>
+        <nav class="nav__links" aria-label="Customer navigation">
+            <a class="nav__link" href="#market">Market</a>
+            <a class="nav__link" href="#orders">Orders ({order_count})</a>
+            <a class="nav__link" href="#basket">Checkout</a>
+        </nav>
+        <div class="nav__actions">
+            <a class="nav-basket" href="#basket" aria-label="Your Basket ({basket_count})" title="Your Basket ({basket_count})">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 10h14l-1.5 9h-11z"/>
+                    <path d="M9 10l2.5-5"/>
+                    <path d="M15 10l-2.5-5"/>
+                </svg>
+                <span class="nav-basket__badge">{basket_count}</span>
+            </a>
+            <details class="nav-profile">
+                <summary class="nav-profile__trigger" aria-label="Customer profile menu">
+                    <span class="nav-profile__avatar" aria-hidden="true">{initials}</span>
+                    <span class="nav-profile__name">{short_name}</span>
+                    <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><polyline points="2.5 4.5 6 8 9.5 4.5"/></svg>
+                </summary>
+                <div class="nav-profile__menu" role="menu">
+                    <div class="nav-profile__head">
+                        <strong>{full_name}</strong>
+                        <span>{email}</span>
+                    </div>
+                    <a class="nav-profile__item" href="/account?view=profile" role="menuitem">Account profile</a>
+                    <a class="nav-profile__item" href="#basket" role="menuitem">Delivery addresses</a>
+                    <a class="nav-profile__item" href="#orders" role="menuitem">My orders ({order_count})</a>
+                    <form method="post" action="/logout" class="nav-profile__logout-form">
+                        <button type="submit" class="nav-profile__logout" role="menuitem">Sign out</button>
+                    </form>
+                </div>
+            </details>
+        </div>
+        <input type="checkbox" id="nav-drawer" class="nav-check" aria-label="Toggle customer menu">
+        <label for="nav-drawer" class="nav__toggle" aria-label="Menu">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="3" y1="6" x2="17" y2="6"/><line x1="3" y1="14" x2="17" y2="14"/></svg>
+        </label>
+        <div class="nav__drawer" role="dialog" aria-label="Customer mobile menu">
+            <a href="#market">Bankerohan Market</a>
+            <a href="#orders">My Orders ({order_count})</a>
+            <a href="#basket">Your Basket ({basket_count})</a>
+            <a href="/account?view=profile">Account profile</a>
+            <form method="post" action="/logout">
+                <button type="submit" class="btn btn--secondary cust-drawer-out">Sign out</button>
+            </form>
+        </div>
+    </div>
+</header>"##,
+        order_count = order_count,
+        basket_count = basket_count,
+        initials = escape_html(&initials),
+        short_name = escape_html(short_name),
+        full_name = escape_html(trimmed_name),
+        email = escape_html(customer_email.trim()),
+    )
+}
+
+pub(crate) fn render_rider_header(
+    active_count: usize,
+    rider_name: &str,
+    rider_email: &str,
+) -> String {
+    let trimmed_name = rider_name.trim();
+    let initials: String = trimmed_name
+        .split_whitespace()
+        .filter_map(|part| part.chars().next())
+        .take(2)
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    let initials = if initials.is_empty() {
+        "R".to_string()
+    } else {
+        initials
+    };
+    let short_name = trimmed_name.split_whitespace().next().unwrap_or("Rider");
+
+    format!(
+        r##"<header class="nav">
+    <a class="skip-link" href="#rider-h">Skip to content</a>
+    <div class="wrap nav__bar">
+        <a class="nav__logo" href="/rider" aria-label="Suki Davao Rider Dispatch">
+            <span class="mark" aria-hidden="true"></span>
+            <span>Suki Davao</span>
+        </a>
+        <nav class="nav__links" aria-label="Rider navigation">
+            <a class="nav__link" href="/rider" aria-current="page">Dispatch ({active_count})</a>
+            <a class="nav__link" href="#queue">Deliveries</a>
+            <a class="nav__link" href="#workspace">Workspace</a>
+            <a class="nav__link" href="/account?view=profile">Account</a>
+        </nav>
+        <div class="nav__actions">
+            <details class="nav-profile">
+                <summary class="nav-profile__trigger" aria-label="Rider profile menu">
+                    <span class="nav-profile__avatar" aria-hidden="true">{initials}</span>
+                    <span class="nav-profile__name">{short_name}</span>
+                    <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><polyline points="2.5 4.5 6 8 9.5 4.5"/></svg>
+                </summary>
+                <div class="nav-profile__menu" role="menu">
+                    <div class="nav-profile__head">
+                        <strong>{full_name}</strong>
+                        <span>{email}</span>
+                    </div>
+                    <a class="nav-profile__item" href="/rider" role="menuitem">Rider dispatch ({active_count})</a>
+                    <a class="nav-profile__item" href="/account?view=profile" role="menuitem">Account profile</a>
+                    <form method="post" action="/logout" class="nav-profile__logout-form">
+                        <button type="submit" class="nav-profile__logout" role="menuitem">Sign out</button>
+                    </form>
+                </div>
+            </details>
+        </div>
+        <input type="checkbox" id="nav-drawer" class="nav-check" aria-label="Toggle rider menu">
+        <label for="nav-drawer" class="nav__toggle" aria-label="Menu">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="3" y1="6" x2="17" y2="6"/><line x1="3" y1="14" x2="17" y2="14"/></svg>
+        </label>
+        <div class="nav__drawer" role="dialog" aria-label="Rider mobile menu">
+            <a href="/rider">Rider Dispatch ({active_count})</a>
+            <a href="#queue">Delivery queue</a>
+            <a href="#workspace">Active workspace</a>
+            <a href="/account?view=profile">Account profile</a>
+            <form method="post" action="/logout">
+                <button type="submit" class="btn btn--secondary cust-drawer-out">Sign out</button>
+            </form>
+        </div>
+    </div>
+</header>"##,
+        active_count = active_count,
+        initials = escape_html(&initials),
+        short_name = escape_html(short_name),
+        full_name = escape_html(trimmed_name),
+        email = escape_html(rider_email.trim()),
+    )
+}
+
+pub(crate) fn render_vendor_header(
+    incoming_count: usize,
+    vendor_name: &str,
+    vendor_email: &str,
+) -> String {
+    let trimmed_name = vendor_name.trim();
+    let initials: String = trimmed_name
+        .split_whitespace()
+        .filter_map(|part| part.chars().next())
+        .take(2)
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    let initials = if initials.is_empty() {
+        "V".to_string()
+    } else {
+        initials
+    };
+    let short_name = trimmed_name.split_whitespace().next().unwrap_or("Vendor");
+
+    format!(
+        r##"<header class="nav">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <div class="wrap nav__bar">
+        <a class="nav__logo" href="/vendor" aria-label="Suki Davao Vendor Stall">
+            <span class="mark" aria-hidden="true"></span>
+            <span>Suki Davao</span>
+        </a>
+        <nav class="nav__links" aria-label="Vendor navigation">
+            <a class="nav__link" href="/vendor" aria-current="page">Stall</a>
+            <a class="nav__link" href="#inventory">Inventory</a>
+            <a class="nav__link" href="#incoming">Orders ({incoming_count})</a>
+            <a class="nav__link" href="/account?view=profile">Account</a>
+        </nav>
+        <div class="nav__actions">
+            <details class="nav-profile">
+                <summary class="nav-profile__trigger" aria-label="Vendor profile menu">
+                    <span class="nav-profile__avatar" aria-hidden="true">{initials}</span>
+                    <span class="nav-profile__name">{short_name}</span>
+                    <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><polyline points="2.5 4.5 6 8 9.5 4.5"/></svg>
+                </summary>
+                <div class="nav-profile__menu" role="menu">
+                    <div class="nav-profile__head">
+                        <strong>{full_name}</strong>
+                        <span>{email}</span>
+                    </div>
+                    <a class="nav-profile__item" href="/vendor" role="menuitem">Vendor stall ({incoming_count})</a>
+                    <a class="nav-profile__item" href="/account?view=profile" role="menuitem">Account profile</a>
+                    <form method="post" action="/logout" class="nav-profile__logout-form">
+                        <button type="submit" class="nav-profile__logout" role="menuitem">Sign out</button>
+                    </form>
+                </div>
+            </details>
+        </div>
+        <input type="checkbox" id="nav-drawer" class="nav-check" aria-label="Toggle vendor menu">
+        <label for="nav-drawer" class="nav__toggle" aria-label="Menu">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="3" y1="6" x2="17" y2="6"/><line x1="3" y1="14" x2="17" y2="14"/></svg>
+        </label>
+        <div class="nav__drawer" role="dialog" aria-label="Vendor mobile menu">
+            <a href="/vendor" aria-current="page">Vendor Stall</a>
+            <a href="#incoming">Incoming Orders ({incoming_count})</a>
+            <a href="#inventory">Inventory</a>
+            <a href="#product-editor">Add stall product</a>
+            <a href="/account?view=profile">Account profile</a>
+            <form method="post" action="/logout">
+                <button type="submit" class="btn btn--secondary cust-drawer-out">Sign out</button>
+            </form>
+        </div>
+    </div>
+</header>"##,
+        incoming_count = incoming_count,
+        initials = escape_html(&initials),
+        short_name = escape_html(short_name),
+        full_name = escape_html(trimmed_name),
+        email = escape_html(vendor_email.trim()),
+    )
+}
+
+pub(crate) fn render_admin_header(
+    pending_count: usize,
+    admin_name: &str,
+    admin_email: &str,
+) -> String {
+    let trimmed_name = admin_name.trim();
+    let initials: String = trimmed_name
+        .split_whitespace()
+        .filter_map(|part| part.chars().next())
+        .take(2)
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    let initials = if initials.is_empty() {
+        "AD".to_string()
+    } else {
+        initials
+    };
+    let short_name = trimmed_name.split_whitespace().next().unwrap_or("Admin");
+
+    format!(
+        r##"<header class="nav">
+    <a class="skip-link" href="#top">Skip to content</a>
+    <div class="wrap nav__bar">
+        <a class="nav__logo" href="/admin" aria-label="Suki Davao Admin Console">
+            <span class="mark" aria-hidden="true"></span>
+            <span>Suki Davao</span>
+        </a>
+        <nav class="nav__links" aria-label="Admin navigation">
+            <a class="nav__link" href="/admin?tab=approvals">Approvals ({pending_count})</a>
+            <a class="nav__link" href="/admin?tab=payments">Payments</a>
+            <a class="nav__link" href="/admin?tab=orders">Orders</a>
+            <a class="nav__link" href="/admin?tab=reports">Reports</a>
+            <a class="nav__link" href="/account?view=profile">Account</a>
+        </nav>
+        <div class="nav__actions">
+            <details class="nav-profile">
+                <summary class="nav-profile__trigger" aria-label="Admin profile menu">
+                    <span class="nav-profile__avatar" aria-hidden="true">{initials}</span>
+                    <span class="nav-profile__name">{short_name}</span>
+                    <svg class="chev" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><polyline points="2.5 4.5 6 8 9.5 4.5"/></svg>
+                </summary>
+                <div class="nav-profile__menu" role="menu">
+                    <div class="nav-profile__head">
+                        <strong>{full_name}</strong>
+                        <span>{email}</span>
+                    </div>
+                    <a class="nav-profile__item" href="/admin?tab=approvals" role="menuitem">Admin console ({pending_count})</a>
+                    <a class="nav-profile__item" href="/admin?tab=settings" role="menuitem">Platform settings</a>
+                    <a class="nav-profile__item" href="/account?view=profile" role="menuitem">Account profile</a>
+                    <form method="post" action="/logout" class="nav-profile__logout-form">
+                        <button type="submit" class="nav-profile__logout" role="menuitem">Sign out</button>
+                    </form>
+                </div>
+            </details>
+        </div>
+        <input type="checkbox" id="nav-drawer" class="nav-check" aria-label="Toggle admin menu">
+        <label for="nav-drawer" class="nav__toggle" aria-label="Menu">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="3" y1="6" x2="17" y2="6"/><line x1="3" y1="14" x2="17" y2="14"/></svg>
+        </label>
+        <div class="nav__drawer" role="dialog" aria-label="Admin mobile menu">
+            <a href="/admin?tab=approvals">Approvals ({pending_count})</a>
+            <a href="/admin?tab=payments">Payments</a>
+            <a href="/admin?tab=orders">Orders &amp; dispatch</a>
+            <a href="/admin?tab=users">Users &amp; categories</a>
+            <a href="/admin?tab=reports">Reports &amp; audit</a>
+            <a href="/admin?tab=settings">Settings</a>
+            <a href="/account?view=profile">Account profile</a>
+            <form method="post" action="/logout">
+                <button type="submit" class="btn btn--secondary cust-drawer-out">Sign out</button>
+            </form>
+        </div>
+    </div>
+</header>"##,
+        pending_count = pending_count,
+        initials = escape_html(&initials),
+        short_name = escape_html(short_name),
+        full_name = escape_html(trimmed_name),
+        email = escape_html(admin_email.trim()),
     )
 }
 
@@ -549,7 +869,7 @@ fn render_delivery() -> String {
                 </dl>
             </div>
             <div class="delivery-frame span-6 start-7">
-                <img class="hub-map-img" src="/assets/images/davao-dispatch-map.png" alt="Bankerohan Public Market street dispatch map showing directional routes to Poblacion, Bajada, Matina, Maa, and Ecoland" loading="lazy" width="1280" height="960">
+                <img class="hub-map-img" src="/assets/images/davao-dispatch-map.jpg" alt="Bankerohan Public Market street dispatch map showing directional routes to Poblacion, Bajada, Matina, Maa, and Ecoland" loading="lazy" decoding="async" width="1280" height="960">
             </div>
         </div>
     </div>
@@ -563,7 +883,7 @@ fn render_app_section(quote: &ComputedQuote) -> String {
         let _ = write!(
             cards_html,
             r##"<div class="device__card">
-    <img src="{img}" alt="{name}" width="140" height="76">
+    <img src="{img}" alt="{name}" width="140" height="76" loading="lazy" decoding="async">
     <div>
         <strong>{name}</strong>
         <span>{price}</span>
@@ -699,6 +1019,164 @@ fn render_footer(quote: &ComputedQuote) -> String {
         arrow = render_arrow_svg(),
         total = escape_html(&quote.total_peso()),
         savings = escape_html(&quote.savings_peso()),
+    )
+}
+
+pub(crate) struct OrderChatProps<'a> {
+    pub section_id: &'a str,
+    pub heading_id: &'a str,
+    pub eyebrow: &'a str,
+    pub title: &'a str,
+    pub viewer_role: &'a str,
+    pub messages: &'a [ChatMessage],
+    pub post_action: &'a str,
+    pub refresh_href: &'a str,
+    pub close_href: Option<&'a str>,
+    pub input_id: &'a str,
+    pub placeholder: &'a str,
+    pub empty_text: &'a str,
+    pub quick_replies: &'a [&'a str],
+    pub hidden_fields: &'a [(&'a str, &'a str)],
+    pub use_js_fill_chips: bool,
+}
+
+fn chat_role_label(role: &str) -> &str {
+    match role {
+        "customer" => "Customer",
+        "vendor" => "Vendor",
+        "courier" => "Rider",
+        "admin" => "Admin",
+        _ => role,
+    }
+}
+
+fn format_davao_hhmm(unix_secs: i64) -> String {
+    let day_secs = (unix_secs.saturating_add(8 * 3600)).rem_euclid(86_400);
+    let hours = day_secs / 3600;
+    let minutes = (day_secs % 3600) / 60;
+    format!("{hours:02}:{minutes:02}")
+}
+
+pub(crate) fn render_order_chat(props: &OrderChatProps<'_>) -> String {
+    let msg_count = props.messages.len();
+    let count_label = if msg_count == 1 {
+        "1 message".to_string()
+    } else {
+        format!("{msg_count} messages")
+    };
+
+    let close_btn = match props.close_href {
+        Some(href) => format!(
+            r##"<a class="btn btn--secondary suki-chat__action" href="{href}">Close chat</a>"##,
+            href = escape_html(href),
+        ),
+        None => String::new(),
+    };
+
+    let body_html = if props.messages.is_empty() {
+        format!(
+            r##"<p class="suki-chat__empty">{}</p>"##,
+            escape_html(props.empty_text)
+        )
+    } else {
+        let mut list = String::from(r##"<div class="suki-chat__list" role="log" aria-live="polite">"##);
+        for msg in props.messages {
+            let is_self = msg.sender_role == props.viewer_role;
+            let bubble_cls = if is_self {
+                "suki-chat__msg suki-chat__msg--self"
+            } else {
+                "suki-chat__msg"
+            };
+            let _ = write!(
+                list,
+                r##"<article class="{bubble_cls}">
+                    <div class="suki-chat__meta">
+                        <strong>{sender}</strong>
+                        <span class="suki-chat__role">{role}</span>
+                        <time class="suki-chat__time">{time}</time>
+                    </div>
+                    <p class="suki-chat__text">{content}</p>
+                </article>"##,
+                sender = escape_html(&msg.sender_name),
+                role = escape_html(chat_role_label(&msg.sender_role)),
+                time = format_davao_hhmm(msg.created_at),
+                content = escape_html(&msg.content),
+            );
+        }
+        list.push_str("</div>");
+        list
+    };
+
+    let mut hidden_html = String::new();
+    for (k, v) in props.hidden_fields {
+        let _ = write!(
+            hidden_html,
+            r##"<input type="hidden" name="{k}" value="{v}">"##,
+            k = escape_html(k),
+            v = escape_html(v),
+        );
+    }
+
+    let chips_html = if props.quick_replies.is_empty() {
+        String::new()
+    } else {
+        let mut chips = String::from(r##"<div class="suki-chat__chips" role="group" aria-label="Quick replies">"##);
+        for reply in props.quick_replies {
+            let reply_esc = escape_html(reply);
+            if props.use_js_fill_chips {
+                let _ = write!(
+                    chips,
+                    r##"<button type="button" class="suki-chat__chip rider-chip-btn" data-fill-target="{input_id}" data-fill-val="{reply_esc}">{reply_esc}</button>"##,
+                    input_id = escape_html(props.input_id),
+                );
+            } else {
+                let _ = write!(
+                    chips,
+                    r##"<form method="post" action="{action}" class="suki-chat__chip-form">
+                        {hidden_html}
+                        <input type="hidden" name="body" value="{reply_esc}">
+                        <button type="submit" class="suki-chat__chip">{reply_esc}</button>
+                    </form>"##,
+                    action = escape_html(props.post_action),
+                );
+            }
+        }
+        chips.push_str("</div>");
+        chips
+    };
+
+    format!(
+        r##"<section class="suki-chat" id="{section_id}" aria-labelledby="{heading_id}">
+            <div class="suki-chat__head">
+                <div>
+                    <span class="t-label muted">{eyebrow}</span>
+                    <h3 id="{heading_id}">{title}</h3>
+                </div>
+                <div class="suki-chat__head-actions">
+                    <span class="suki-chat__count">{count_label}</span>
+                    <a class="btn btn--secondary suki-chat__action" href="{refresh_href}">Refresh chat</a>
+                    {close_btn}
+                </div>
+            </div>
+            {body_html}
+            {chips_html}
+            <form class="suki-chat__form" method="post" action="{post_action}">
+                {hidden_html}
+                <label class="auth-label" for="{input_id}">Send a message</label>
+                <div class="suki-chat__row">
+                    <input class="auth-input" id="{input_id}" name="body" type="text" maxlength="500" required placeholder="{placeholder}">
+                    <button type="submit" class="btn btn--primary suki-chat__send">Send</button>
+                </div>
+            </form>
+        </section>"##,
+        section_id = escape_html(props.section_id),
+        heading_id = escape_html(props.heading_id),
+        eyebrow = escape_html(props.eyebrow),
+        title = escape_html(props.title),
+        refresh_href = escape_html(props.refresh_href),
+        post_action = escape_html(props.post_action),
+        input_id = escape_html(props.input_id),
+        placeholder = escape_html(props.placeholder),
     )
 }
 

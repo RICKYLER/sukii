@@ -52,6 +52,17 @@ pub async fn weighted_quote(
     .await
 }
 
+fn dev_haversine_meters(lat1: f64, lng1: f64, lat2: f64, lng2: f64, max_meters: i64) -> i64 {
+    let earth_radius_m = 6_371_000.0_f64;
+    let d_lat = (lat2 - lat1).to_radians();
+    let d_lng = (lng2 - lng1).to_radians();
+    let a = (d_lat * 0.5).sin().powi(2)
+        + lat1.to_radians().cos() * lat2.to_radians().cos() * (d_lng * 0.5).sin().powi(2);
+    let straight_m = 2.0 * earth_radius_m * a.sqrt().asin();
+    let road_adjusted = (straight_m * 1.25).round() as i64;
+    road_adjusted.clamp(500, max_meters.max(500))
+}
+
 async fn quote_inner(
     s: App,
     u: User,
@@ -62,7 +73,9 @@ async fn quote_inner(
     let address = protected::address_input(&v.address, 10, 500)?;
     let settings = crate::admin::load(&s.db).await?;
     coverage(&settings, v.lat, v.lng)?;
-    if s.maps_key.is_empty() {
+    let allow_dev_fallback =
+        !s.secure_cookies && std::env::var("DEV_FALLBACK_ROUTING").as_deref() == Ok("true");
+    if s.maps_key.is_empty() && !allow_dev_fallback {
         return Err(ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "Google Maps routing is not configured; checkout is unavailable".into(),
@@ -86,24 +99,27 @@ async fn quote_inner(
     } else {
         (settings.pickup_lat, settings.pickup_lng)
     };
-    let response=s.client.post(&s.maps_url).header("X-Goog-Api-Key",&s.maps_key).header("X-Goog-FieldMask","routes.distanceMeters").json(&json!({"origin":{"location":{"latLng":{"latitude":origin_lat,"longitude":origin_lng}}},"destination":{"location":{"latLng":{"latitude":v.lat,"longitude":v.lng}}},"travelMode":"DRIVE","routingPreference":"TRAFFIC_UNAWARE","computeAlternativeRoutes":false})).send().await.map_err(|_|ApiError(StatusCode::BAD_GATEWAY,"Route service unavailable; please retry".into()))?;
-    if !response.status().is_success() {
-        return Err(ApiError(
-            StatusCode::BAD_GATEWAY,
-            "Road distance could not be verified; please retry".into(),
-        ));
-    }
-    let body: Value = response
-        .json()
-        .await
-        .map_err(|_| ApiError::bad("Invalid routing response"))?;
-    let meters = body
-        .pointer("/routes/0/distanceMeters")
-        .and_then(Value::as_i64)
-        .filter(|m| *m > 0 && *m <= settings.max_distance_meters)
-        .ok_or(ApiError::bad(
-            "No eligible driving route within the service area",
-        ))?;
+    let meters = if s.maps_key.is_empty() && allow_dev_fallback {
+        dev_haversine_meters(origin_lat, origin_lng, v.lat, v.lng, settings.max_distance_meters)
+    } else {
+        let response=s.client.post(&s.maps_url).header("X-Goog-Api-Key",&s.maps_key).header("X-Goog-FieldMask","routes.distanceMeters").json(&json!({"origin":{"location":{"latLng":{"latitude":origin_lat,"longitude":origin_lng}}},"destination":{"location":{"latLng":{"latitude":v.lat,"longitude":v.lng}}},"travelMode":"DRIVE","routingPreference":"TRAFFIC_UNAWARE","computeAlternativeRoutes":false})).send().await.map_err(|_|ApiError(StatusCode::BAD_GATEWAY,"Route service unavailable; please retry".into()))?;
+        if !response.status().is_success() {
+            return Err(ApiError(
+                StatusCode::BAD_GATEWAY,
+                "Road distance could not be verified; please retry".into(),
+            ));
+        }
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|_| ApiError::bad("Invalid routing response"))?;
+        body.pointer("/routes/0/distanceMeters")
+            .and_then(Value::as_i64)
+            .filter(|m| *m > 0 && *m <= settings.max_distance_meters)
+            .ok_or(ApiError::bad(
+                "No eligible driving route within the service area",
+            ))?
+    };
     let (fee, base, per_km) = match weight {
         Some(grams) => (
             weighted_fee(meters, grams).ok_or(ApiError::bad("Invalid delivery fee inputs"))?,
@@ -142,5 +158,13 @@ mod tests {
         assert_eq!(fee(6000, 350, 5000), Some(7750));
         assert_eq!(fee(6000, 350, 1234), Some(6432));
         assert_eq!(fee(6000, 350, 10), Some(6004));
+    }
+
+    #[test]
+    fn dev_haversine_meters_stays_within_davao_bounds() {
+        let poblacion = dev_haversine_meters(BANKEROHAN_LAT, BANKEROHAN_LNG, 7.0731, 125.6128, 30_000);
+        let toril = dev_haversine_meters(BANKEROHAN_LAT, BANKEROHAN_LNG, 7.0186, 125.4975, 30_000);
+        assert!((1_000..=5_000).contains(&poblacion), "unexpected poblacion meters: {poblacion}");
+        assert!((10_000..=20_000).contains(&toril), "unexpected toril meters: {toril}");
     }
 }

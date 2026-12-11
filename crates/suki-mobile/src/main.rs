@@ -5,6 +5,7 @@ mod gps;
 mod map;
 mod market;
 mod orders;
+mod rider;
 mod staff;
 mod styles;
 mod tracking;
@@ -129,12 +130,35 @@ fn App() -> Element {
         .as_ref()
         .is_some_and(|a| can_open_dashboard(a, admin_access));
     let vendor = account.as_ref().is_some_and(|a| a.has_role(Role::Vendor));
+    let is_rider_session = account
+        .as_ref()
+        .is_some_and(|a| a.has_role(Role::Rider) && !a.has_role(Role::Admin));
+    let is_vendor_session = account
+        .as_ref()
+        .is_some_and(|a| a.has_role(Role::Vendor) && !a.has_role(Role::Admin));
+    let shell_cls = if is_rider_session {
+        "app-shell app-shell--rider"
+    } else if is_vendor_session {
+        "app-shell app-shell--vendor"
+    } else {
+        "app-shell"
+    };
     rsx! {
         document::Title { "Suki Davao" }
         document::Link { rel: "icon", r#type: "image/png", href: asset!("/assets/suki-icon.png") }
         style { "{styles::MOBILE_CSS}" }
+        div { class: "{shell_cls}",
         header {
-            div { class: "brand", img { class: "brand-logo", src: asset!("/assets/suki-logo.png"), alt: "Suki" } small { "YOUR DAVAO MARKET" } }
+            div { class: "brand",
+                img { class: "brand-logo", src: asset!("/assets/suki-logo.png"), alt: "Suki" }
+                if is_rider_session {
+                    small { "SUKI DISPATCH · RIDER" }
+                } else if is_vendor_session {
+                    small { "SUKI STALL · VENDOR" }
+                } else {
+                    small { "YOUR DAVAO MARKET" }
+                }
+            }
             if customer {
                 button { class: "basket-shortcut", aria_label: "Open basket, {basket_count} items", onclick: move |_| state.page.set(Page::Basket),
                     svg { view_box: "0 0 24 24", path { d: "M4 9h16l-1 11H5L4 9zM8 9V7a4 4 0 0 1 8 0v2" } } " Basket" if basket_count > 0 { b { "{basket_count}" } }
@@ -171,7 +195,7 @@ fn App() -> Element {
                 Page::Dashboard => match &account {
                     Some(a) if dashboard && a.has_role(Role::Vendor) => rsx! { vendor::VendorDashboard { vendor_id: a.id.clone() } },
                     Some(a) if dashboard && a.has_role(Role::Admin) => rsx! { staff::AdminDashboard {} },
-                    Some(a) if dashboard && a.has_role(Role::Rider) => rsx! { orders::OrderList { messages_only: false } },
+                    Some(a) if dashboard && a.has_role(Role::Rider) => rsx! { rider::RiderDashboard { rider_id: a.id.clone() } },
                     _ => rsx! { account::AccountScreen {} },
                 },
             }
@@ -197,6 +221,7 @@ fn App() -> Element {
             button { aria_current: if page == Page::Account { "page" }, onclick: move |_| state.page.set(Page::Account),
                 svg { view_box: "0 0 24 24", path { d: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0" } } span { "Account" }
             }
+        }
         }
     }
 }

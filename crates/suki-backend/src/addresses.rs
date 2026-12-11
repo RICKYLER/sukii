@@ -31,8 +31,22 @@ pub async fn create(
 ) -> Result<Json<Created<String>>> {
     u.require(&["customer"])?;
     coordinates(v.lat, v.lng)?;
-    let label = protected::address_input(&v.label, 1, 80)?;
-    let address = protected::address_input(&v.address, 10, 500)?;
+    let label = protected::address_input(&v.label, 1, 80).map_err(|e| {
+        if e.0 == StatusCode::BAD_REQUEST && e.1 == "Invalid text length or content" {
+            ApiError::bad("Address label must be 1 to 80 characters")
+        } else {
+            e
+        }
+    })?;
+    let address = protected::address_input(&v.address, 10, 500).map_err(|e| {
+        if e.0 == StatusCode::BAD_REQUEST && e.1 == "Invalid text length or content" {
+            ApiError::bad(
+                "Delivery address must be 10 to 500 characters (include street and district)",
+            )
+        } else {
+            e
+        }
+    })?;
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM users WHERE id=? FOR UPDATE")
         .bind(&u.id)
