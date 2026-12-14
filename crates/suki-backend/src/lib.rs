@@ -205,17 +205,16 @@ async fn safety(
     response
         .headers_mut()
         .insert("x-content-type-options", "nosniff".parse().unwrap());
-    if let Some(o) = origin_str {
-        if is_allowed_origin {
-            if let Ok(val) = o.parse() {
-                response
-                    .headers_mut()
-                    .insert("access-control-allow-origin", val);
-                response
-                    .headers_mut()
-                    .insert("access-control-allow-credentials", "true".parse().unwrap());
-            }
-        }
+    if let Some(o) = origin_str
+        && is_allowed_origin
+        && let Ok(val) = o.parse()
+    {
+        response
+            .headers_mut()
+            .insert("access-control-allow-origin", val);
+        response
+            .headers_mut()
+            .insert("access-control-allow-credentials", "true".parse().unwrap());
     }
     response
 }
