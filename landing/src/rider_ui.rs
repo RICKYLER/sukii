@@ -748,18 +748,10 @@ fn render_workspace(
                         <div class="auth-field">
                             <label class="auth-label" for="qty-{iid}">Actual quantity ({unit})</label>
                             <input id="qty-{iid}" class="auth-input" type="text" inputmode="decimal" name="actual_quantity" value="{qty_str}" required>
-                            <div class="rider-quick-row">
-                                <button type="button" class="rider-chip-btn" data-step-target="qty-{iid}" data-step="-0.5">-0.5</button>
-                                <button type="button" class="rider-chip-btn" data-step-target="qty-{iid}" data-step="0.5">+0.5</button>
-                                <button type="button" class="rider-chip-btn" data-fill-target="qty-{iid}" data-fill-val="{est_qty_str}">Est. qty</button>
-                            </div>
                         </div>
                         <div class="auth-field">
                             <label class="auth-label" for="price-{iid}">Actual unit price (₱)</label>
                             <input id="price-{iid}" class="auth-input" type="text" inputmode="decimal" name="actual_unit_price_pesos" value="{price_str}" required>
-                            <div class="rider-quick-row">
-                                <button type="button" class="rider-chip-btn" data-fill-target="price-{iid}" data-fill-val="{est_price_str}">Use ₱{est_price_str}</button>
-                            </div>
                         </div>
                     </div>
                     <div class="rider-item-row__foot">
@@ -855,9 +847,6 @@ fn render_workspace(
                     <div class="auth-field">
                         <label class="auth-label" for="cod-amount">Cash received (₱)</label>
                         <input id="cod-amount" class="auth-input" type="text" inputmode="decimal" name="amount_pesos" value="{cash_due_pesos}" required>
-                        <div class="rider-quick-row">
-                            <button type="button" class="rider-chip-btn" data-fill-target="cod-amount" data-fill-val="{cash_due_pesos}">Exact {due}</button>
-                        </div>
                     </div>
                     <button type="submit" class="btn btn--primary">Record cash collected {arrow}</button>
                 </form>
@@ -917,8 +906,7 @@ fn render_workspace(
                 </summary>
                 <div class="rider-disclosure__body">
                     <div class="rider-panel__head">
-                        <span class="t-small muted">Tap to fill your phone GPS or adjust manually.</span>
-                        <button type="button" id="rider-geo-fill" class="btn btn--secondary rider-btn-sm">Use device GPS</button>
+                        <span class="t-small muted">Enter your device's last reported GPS coordinates manually.</span>
                     </div>
                     <form class="auth-form" method="post" action="/rider/orders/{oid}/location">
                         <input type="hidden" name="filter" value="{filter}">
@@ -960,13 +948,8 @@ fn render_workspace(
         input_id: "rider-chat-input",
         placeholder: "Message customer or vendor…",
         empty_text: "No messages on this order yet.",
-        quick_replies: &[
-            "At Bankerohan market now",
-            "On the way to your pin",
-            "Arrived outside",
-        ],
+        quick_replies: &[],
         hidden_fields: &[("filter", filter)],
-        use_js_fill_chips: true,
     });
     out.push_str(&chat_html);
 
@@ -990,46 +973,6 @@ fn render_workspace(
         }
         out.push_str("</ol></details>");
     }
-
-    out.push_str(
-        r##"<script>
-(function(){
-  document.querySelectorAll('[data-fill-target]').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      var target = document.getElementById(btn.getAttribute('data-fill-target'));
-      if(target){ target.value = btn.getAttribute('data-fill-val') || ''; target.focus(); }
-    });
-  });
-  document.querySelectorAll('[data-step-target]').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      var target = document.getElementById(btn.getAttribute('data-step-target'));
-      if(!target) return;
-      var cur = parseFloat(target.value);
-      if(isNaN(cur)) cur = 0;
-      var step = parseFloat(btn.getAttribute('data-step')) || 0;
-      var next = Math.max(0, Math.round((cur + step) * 1000) / 1000);
-      target.value = String(next);
-    });
-  });
-  var gpsBtn = document.getElementById('rider-geo-fill');
-  var latEl = document.getElementById('loc-lat');
-  var lngEl = document.getElementById('loc-lng');
-  if(gpsBtn && latEl && lngEl){
-    gpsBtn.addEventListener('click', function(){
-      if(!navigator.geolocation){ gpsBtn.textContent = 'GPS unavailable'; return; }
-      gpsBtn.textContent = 'Locating…';
-      navigator.geolocation.getCurrentPosition(function(pos){
-        latEl.value = pos.coords.latitude.toFixed(5);
-        lngEl.value = pos.coords.longitude.toFixed(5);
-        gpsBtn.textContent = 'GPS filled';
-      }, function(){
-        gpsBtn.textContent = 'GPS denied';
-      }, { enableHighAccuracy: true, timeout: 8000 });
-    });
-  }
-})();
-</script>"##,
-    );
 
     out
 }
