@@ -120,10 +120,10 @@ pub fn render_osm_route_map(
             )
         })
         .unwrap_or_default();
-    let rider_label = if rider.is_some() {
-        "Rider (last reported position)"
+    let rider_legend = if rider.is_some() {
+        r##"<span><i style="background:#18785d"></i> Rider (last reported position)</span>"##
     } else {
-        "Rider location unavailable"
+        r##"<span>Rider location unavailable</span>"##
     };
 
     format!(
@@ -143,7 +143,7 @@ pub fn render_osm_route_map(
     <div class="osm-legend">
         <span><i style="background:#c78028"></i> Pickup (Bankerohan)</span>
         <span><i style="background:#d44750"></i> Customer</span>
-        <span><i style="background:#18785d"></i> {rider_label}</span>
+        {rider_legend}
         <a class="osm-attr" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
     </div>
 </div>"##,
