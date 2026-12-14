@@ -143,7 +143,17 @@ impl LandingState {
             }
             Err(error) => return Err(error.into()),
         };
-        let proxy_value = std::env::var("LANDING_TRUSTED_PROXY_IPS").unwrap_or_default();
+        let proxy_value = match std::env::var("LANDING_TRUSTED_PROXY_IPS") {
+            Ok(value) => value,
+            Err(std::env::VarError::NotPresent) if cfg!(debug_assertions) => String::new(),
+            Err(std::env::VarError::NotPresent) => {
+                return Err(
+                    "LANDING_TRUSTED_PROXY_IPS must be explicitly set in production; use an empty value for direct connections"
+                        .into(),
+                );
+            }
+            Err(error) => return Err(error.into()),
+        };
         let trusted_proxies = parse_trusted_proxy_ips(&proxy_value)?;
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
