@@ -3881,6 +3881,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn client_ip_trusts_forwarded_addresses_only_from_configured_proxies() {
+        let mut state = test_state();
+        let proxy_ip = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10));
+        let visitor_ip = IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 7));
+        let peer = SocketAddr::new(proxy_ip, 443);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", HeaderValue::from_static("198.51.100.7"));
+
+        assert_eq!(state.client_ip(peer, &headers), Ok(proxy_ip));
+
+        state.trusted_proxies.insert(proxy_ip);
+        assert_eq!(state.client_ip(peer, &headers), Ok(visitor_ip));
+        assert_eq!(
+            state.client_ip(peer, &HeaderMap::new()),
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        );
+
+        headers.append("x-real-ip", HeaderValue::from_static("203.0.113.8"));
+        assert_eq!(
+            state.client_ip(peer, &headers),
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        );
+    }
+
+    #[tokio::test]
+    async fn api_client_forwards_only_the_scoped_visitor_ip() {
+        let client = LandingClient::new(reqwest::Client::new());
+        let visitor_ip = IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 7));
+        let request = VISITOR_IP
+            .scope(visitor_ip, async {
+                client.get("http://127.0.0.1:8080".into()).build()
+            })
+            .await;
+        let forwarded = request
+            .as_ref()
+            .ok()
+            .and_then(|request| request.headers().get("x-real-ip"))
+            .and_then(|value| value.to_str().ok());
+        assert_eq!(forwarded, Some("198.51.100.7"));
+
+        let request = client.get("http://127.0.0.1:8080".into()).build();
+        let forwarded = request
+            .ok()
+            .and_then(|request| request.headers().get("x-real-ip").cloned());
+        assert!(forwarded.is_none());
+    }
+
     #[tokio::test]
     async fn rendered_landing_page_contains_zero_javascript_and_zero_external_css() {
         let html = response_html(handle_index(Query(PageQuery::default())).await).await;
