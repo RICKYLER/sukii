@@ -367,12 +367,11 @@ impl ResetMailerConfig {
     }
 }
 
-fn reset_web_base() -> String {
+fn reset_web_base() -> Option<String> {
     std::env::var("WEB_APP_URL")
         .ok()
         .map(|v| v.trim().trim_end_matches('/').to_string())
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "http://127.0.0.1:3000".into())
 }
 
 pub async fn forgot_password(
@@ -381,6 +380,21 @@ pub async fn forgot_password(
 ) -> Result<Json<StatusResult>> {
     let address = email(&input.email)?;
     throttle(&s, &hash(&format!("reset:{address}"))).await?;
+
+    let mailer = ResetMailerConfig::from_env();
+    let local_development = !s.secure_cookies && s.origin.starts_with("http://localhost:");
+    if mailer.is_none() && !local_development {
+        return Err(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Password reset service unavailable".into(),
+        ));
+    }
+    let web_base = reset_web_base()
+        .or_else(|| local_development.then(|| "http://localhost:3000".into()))
+        .ok_or(ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Password reset service unavailable".into(),
+        ))?;
 
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT id, status FROM users WHERE email=?")
@@ -420,25 +434,39 @@ pub async fn forgot_password(
         .await?;
         tx.commit().await?;
 
-        let reset_link = format!("{}/reset-password?token={token}", reset_web_base());
-        if let Some(mailer) = ResetMailerConfig::from_env() {
+        let reset_link = format!("{web_base}/reset-password?token={token}");
+        if let Some(mailer) = mailer {
             let body = serde_json::json!({
                 "from": mailer.from_email,
                 "to": [address],
                 "subject": "Reset your Suki Davao password",
                 "text": format!("Open this link within 30 minutes to reset your Suki password:\n\n{reset_link}\n\nIf you did not request this, you can safely ignore this message.")
             });
-            if let Err(err) = s
+            let delivery = s
                 .client
                 .post("https://api.resend.com/emails")
                 .bearer_auth(mailer.resend_api_key)
                 .json(&body)
                 .send()
-                .await
-            {
-                tracing::warn!(error = %err, "Failed to dispatch password reset email");
+                .await;
+            let failed = match delivery {
+                Ok(response) if response.status().is_success() => false,
+                Ok(response) => {
+                    tracing::warn!(status = %response.status(), "Password reset email provider rejected delivery");
+                    true
+                }
+                Err(error) => {
+                    tracing::warn!(error = %error, "Failed to dispatch password reset email");
+                    true
+                }
+            };
+            if failed {
+                sqlx::query("DELETE FROM password_resets WHERE token_hash=?")
+                    .bind(&token_hash)
+                    .execute(&s.db)
+                    .await?;
             }
-        } else if !s.secure_cookies && s.origin.starts_with("http://localhost:") {
+        } else {
             tracing::info!(
                 user_id = %uid,
                 reset_link = %reset_link,
