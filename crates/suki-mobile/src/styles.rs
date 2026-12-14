@@ -143,7 +143,7 @@ summary{cursor:pointer;font-weight:700}
 .map-tile{position:absolute;width:256px;height:256px;max-width:none;user-select:none;-webkit-user-drag:none;pointer-events:none}
 .map-route-svg{position:absolute;left:50%;top:50%;width:1280px;height:768px;transform:translate(-50%,-50%);pointer-events:none;z-index:1}
 .map-pin{position:absolute;width:18px;height:18px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(48,37,42,.35);transform:translate(-50%,-50%);z-index:2}
-.map-controls{position:absolute;right:.65rem;bottom:.65rem;display:flex;gap:.35rem;z-index:3}
+.map-attribution{position:absolute;left:.5rem;bottom:.5rem;z-index:3;padding:.2rem .4rem;border-radius:.35rem;background:rgba(255,255,255,.92);color:#3c4b53;font-size:.62rem;text-decoration:none}.map-controls{position:absolute;right:.65rem;bottom:.65rem;display:flex;gap:.35rem;z-index:3}
 .map-ctrl-btn{min-width:44px;min-height:44px;padding:0 .65rem;border:1px solid var(--border);border-radius:.75rem;background:rgba(255,255,255,.94);color:var(--green);font-weight:700;box-shadow:0 3px 12px rgba(48,37,42,.16)}
 .map-recenter{font-size:.78rem}
 .map-legend{font-size:.82rem}
