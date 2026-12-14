@@ -1,10 +1,7 @@
 use std::sync::Arc;
 use suki_api::{AppState, router};
 
-fn normalize_app_origin(
-    value: &str,
-    allow_local_http: bool,
-) -> Result<String, std::io::Error> {
+fn normalize_app_origin(value: &str, allow_local_http: bool) -> Result<String, std::io::Error> {
     let url = reqwest::Url::parse(value.trim()).map_err(|_| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -17,8 +14,7 @@ fn normalize_app_origin(
             "APP_ORIGIN must include a host",
         )
     })?;
-    let local_http = url.scheme() == "http"
-        && matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    let local_http = url.scheme() == "http" && matches!(host, "localhost" | "127.0.0.1" | "[::1]");
     if url.scheme() != "https" && !(allow_local_http && local_http) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,

@@ -22,9 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let params = Params::new(ARGON2_MEMORY_KIB, ARGON2_ITERATIONS, ARGON2_LANES, None)?;
     let hasher = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let password_hash = hasher
-        .hash_password(password.as_bytes())?
-        .to_string();
+    let password_hash = hasher.hash_password(password.as_bytes())?.to_string();
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

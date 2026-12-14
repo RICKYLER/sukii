@@ -195,10 +195,7 @@ fn request_visitor_ip(
     peer.map(|peer| state.client_ip(peer, headers)).transpose()
 }
 
-fn normalize_app_origin(
-    value: &str,
-    allow_local_http: bool,
-) -> Result<String, std::io::Error> {
+fn normalize_app_origin(value: &str, allow_local_http: bool) -> Result<String, std::io::Error> {
     let url = reqwest::Url::parse(value.trim()).map_err(|_| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -211,8 +208,7 @@ fn normalize_app_origin(
             "WEB_APP_URL must include a host",
         )
     })?;
-    let local_http = url.scheme() == "http"
-        && matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    let local_http = url.scheme() == "http" && matches!(host, "localhost" | "127.0.0.1" | "[::1]");
     if url.scheme() != "https" && !(allow_local_http && local_http) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -3959,11 +3955,15 @@ mod tests {
     #[test]
     fn app_origin_requires_https_outside_local_development() {
         assert_eq!(
-            normalize_app_origin("https://suki.example/", false).ok().as_deref(),
+            normalize_app_origin("https://suki.example/", false)
+                .ok()
+                .as_deref(),
             Some("https://suki.example")
         );
         assert_eq!(
-            normalize_app_origin("http://localhost:3000", true).ok().as_deref(),
+            normalize_app_origin("http://localhost:3000", true)
+                .ok()
+                .as_deref(),
             Some("http://localhost:3000")
         );
         assert!(normalize_app_origin("http://suki.example", false).is_err());

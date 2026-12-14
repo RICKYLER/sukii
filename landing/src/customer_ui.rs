@@ -879,7 +879,7 @@ pub fn render_customer_portal(view: &CustomerPortalView<'_>) -> String {
                 "Thank you",
             ],
             hidden_fields: &[],
-            });
+        });
         let msg_count = view.messages.len();
 
         format!(
