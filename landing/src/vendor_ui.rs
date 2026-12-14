@@ -162,15 +162,11 @@ fn render_gallery_panel(product: Option<&Product>, photos: &[ProductPhoto]) -> S
                 id = escape_html(&photo.id),
             )
         };
-        let remove_ctl = if count > 1 {
-            format!(
-                r##"<form method="post" action="/vendor/goods/{pid}/photos/{id}/delete"><button type="submit" class="btn btn--secondary vendor-btn-sm">Remove</button></form>"##,
-                pid = product.id,
-                id = escape_html(&photo.id),
-            )
-        } else {
-            String::new()
-        };
+        let remove_ctl = format!(
+            r##"<form method="post" action="/vendor/goods/{pid}/photos/{id}/delete"><button type="submit" class="btn btn--secondary vendor-btn-sm">Remove</button></form>"##,
+            pid = product.id,
+            id = escape_html(&photo.id),
+        );
         let caption = if photo.caption.is_empty() {
             String::new()
         } else {
@@ -1135,7 +1131,7 @@ mod tests {
         assert!(html.contains("5-photo limit"));
         let one = render_gallery_panel(Some(&product), &photos[..1]);
         assert!(one.contains("Upload photo"));
-        assert!(!one.contains("/delete"));
+        assert!(one.contains("/vendor/goods/42/photos/p0/delete"));
         assert!(render_gallery_panel(None, &photos).is_empty());
     }
 }
