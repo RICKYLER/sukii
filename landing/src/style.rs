@@ -2033,7 +2033,6 @@ footer.closing > .wrap {
   background: var(--surface);
   border: 1px solid var(--line);
 }
-.osm-recenter-btn { min-height: 36px; padding: 4px 12px; font-size: var(--t-label); }
 .osm-picker { display: grid; gap: 6px; margin-bottom: var(--s-2); }
 .osm-map {
   position: relative;
@@ -2315,12 +2314,6 @@ footer.closing > .wrap {
   font-weight: 500;
   text-decoration: none;
 }
-.rider-quick-row, .rider-chat-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
 .rider-pay-pill {
   display: inline-flex;
   align-items: center;
@@ -2342,21 +2335,6 @@ footer.closing > .wrap {
   border-color: #a7f3d0;
   color: #065f46;
 }
-.rider-chip-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: var(--r-btn);
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--ink);
-  font: 500 var(--t-label)/1 var(--font-text);
-  cursor: pointer;
-  transition: border-color .15s var(--ease), background-color .15s var(--ease);
-}
-.rider-chip-btn:hover { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 6%, var(--card)); }
 .rider-disclosure {
   padding-top: var(--s-4);
 }
