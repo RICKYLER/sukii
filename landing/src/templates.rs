@@ -528,7 +528,7 @@ fn render_hero(quote: &ComputedQuote) -> String {
                                 <div class="d-msg d-msg--me">Quote {first_line} delivered to {district}</div>
                                 <div class="d-tool">suki_shared::delivery::weighted_fee({km:.1} km) -> {delivery} · {us} µs</div>
                                 <div class="d-msg d-msg--bot">
-                                    Crate weighed at bagsakan cost: <b>{total} delivered</b> ({pct}% below mall retail).
+                                    Crate weighed at bagsakan cost: <b>{total} delivered</b> ({pct} below mall retail).
                                     <small>{savings} saved</small>
                                 </div>
                                 <div class="acts">
@@ -552,7 +552,7 @@ fn render_hero(quote: &ComputedQuote) -> String {
         km = quote.district.distance_km,
         delivery = escape_html(&quote.delivery_peso()),
         us = quote.calculated_in_microseconds,
-        pct = quote.savings_percent,
+        pct = escape_html(&quote.savings_percent_label()),
     )
 }
 
@@ -790,7 +790,7 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
                         </div>
                         <div class="quote-line quote-line--save">
                             <span>Net household savings</span>
-                            <span>{savings} ({savings_pct}% cheaper)</span>
+                            <span>{savings} ({savings_pct} cheaper)</span>
                         </div>
                     </div>
                 </div>
@@ -812,7 +812,7 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
         retail = escape_html(&quote.retail_total_peso()),
         total = escape_html(&quote.total_peso()),
         savings = escape_html(&quote.savings_peso()),
-        savings_pct = quote.savings_percent,
+        savings_pct = escape_html(&quote.savings_percent_label()),
     )
 }
 
