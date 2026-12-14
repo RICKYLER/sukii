@@ -367,13 +367,6 @@ impl ResetMailerConfig {
     }
 }
 
-fn reset_web_base() -> Option<String> {
-    std::env::var("WEB_APP_URL")
-        .ok()
-        .map(|v| v.trim().trim_end_matches('/').to_string())
-        .filter(|v| !v.is_empty())
-}
-
 pub async fn forgot_password(
     State(s): State<App>,
     Json(input): Json<ForgotPasswordRequest>,
@@ -389,12 +382,8 @@ pub async fn forgot_password(
             "Password reset service unavailable".into(),
         ));
     }
-    let web_base = reset_web_base()
-        .or_else(|| local_development.then(|| "http://localhost:3000".into()))
-        .ok_or(ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Password reset service unavailable".into(),
-        ))?;
+    // AppState::origin is validated at startup and is the sole trusted reset-link origin.
+    let web_base = s.origin.trim_end_matches('/');
 
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT id, status FROM users WHERE email=?")
