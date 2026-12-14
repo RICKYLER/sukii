@@ -84,6 +84,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(error) => return Err(error.into()),
     };
+    let web_app_origin = match std::env::var("WEB_APP_URL") {
+        Ok(value) => normalize_app_origin(&value, cfg!(debug_assertions))?,
+        Err(std::env::VarError::NotPresent) if cfg!(debug_assertions) => origin.clone(),
+        Err(std::env::VarError::NotPresent) => {
+            return Err("WEB_APP_URL is required for production API deployments".into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if web_app_origin != origin {
+        return Err("WEB_APP_URL and APP_ORIGIN must be the same origin".into());
+    }
     let secure_cookies = std::env::var("COOKIE_SECURE")
         .map(|s| s != "false")
         .unwrap_or(true);
