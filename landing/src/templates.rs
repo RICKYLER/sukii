@@ -1041,7 +1041,6 @@ pub(crate) struct OrderChatProps<'a> {
     pub empty_text: &'a str,
     pub quick_replies: &'a [&'a str],
     pub hidden_fields: &'a [(&'a str, &'a str)],
-    pub use_js_fill_chips: bool,
 }
 
 fn chat_role_label(role: &str) -> &str {
@@ -1130,23 +1129,15 @@ pub(crate) fn render_order_chat(props: &OrderChatProps<'_>) -> String {
         );
         for reply in props.quick_replies {
             let reply_esc = escape_html(reply);
-            if props.use_js_fill_chips {
-                let _ = write!(
-                    chips,
-                    r##"<button type="button" class="suki-chat__chip rider-chip-btn" data-fill-target="{input_id}" data-fill-val="{reply_esc}">{reply_esc}</button>"##,
-                    input_id = escape_html(props.input_id),
-                );
-            } else {
-                let _ = write!(
-                    chips,
-                    r##"<form method="post" action="{action}" class="suki-chat__chip-form">
-                        {hidden_html}
-                        <input type="hidden" name="body" value="{reply_esc}">
-                        <button type="submit" class="suki-chat__chip">{reply_esc}</button>
-                    </form>"##,
-                    action = escape_html(props.post_action),
-                );
-            }
+            let _ = write!(
+                chips,
+                r##"<form method="post" action="{action}" class="suki-chat__chip-form">
+                    {hidden_html}
+                    <input type="hidden" name="body" value="{reply_esc}">
+                    <button type="submit" class="suki-chat__chip">{reply_esc}</button>
+                </form>"##,
+                action = escape_html(props.post_action),
+            );
         }
         chips.push_str("</div>");
         chips
