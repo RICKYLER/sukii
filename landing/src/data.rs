@@ -66,6 +66,7 @@ pub struct ComputedQuote {
     pub total_centavos: i64,
     pub savings_centavos: i64,
     pub savings_percent: u32,
+    pub quote_available: bool,
     pub calculated_in_microseconds: u64,
 }
 
@@ -75,19 +76,43 @@ impl ComputedQuote {
     }
 
     pub fn delivery_peso(&self) -> String {
-        peso(self.delivery_centavos)
+        if self.quote_available {
+            peso(self.delivery_centavos)
+        } else {
+            "Unavailable".into()
+        }
     }
 
     pub fn retail_total_peso(&self) -> String {
-        peso(self.retail_total_centavos)
+        if self.quote_available {
+            peso(self.retail_total_centavos)
+        } else {
+            "Unavailable".into()
+        }
     }
 
     pub fn total_peso(&self) -> String {
-        peso(self.total_centavos)
+        if self.quote_available {
+            peso(self.total_centavos)
+        } else {
+            "Unavailable".into()
+        }
     }
 
     pub fn savings_peso(&self) -> String {
-        peso(self.savings_centavos)
+        if self.quote_available {
+            peso(self.savings_centavos)
+        } else {
+            "Unavailable".into()
+        }
+    }
+
+    pub fn savings_percent_label(&self) -> String {
+        if self.quote_available {
+            format!("{}%", self.savings_percent)
+        } else {
+            "Unavailable".into()
+        }
     }
 }
 
@@ -397,16 +422,31 @@ pub fn compute_quote(
         }
     }
 
-    let delivery_centavos = if total_grams > 0 {
-        weighted_fee(district.distance_meters, total_grams).unwrap_or(MINIMUM_FEE_CENTAVOS)
+    let (delivery_centavos, quote_available) = if total_grams > 0 {
+        match weighted_fee(district.distance_meters, total_grams) {
+            Some(fee) => (fee, true),
+            None => (0, false),
+        }
     } else {
-        MINIMUM_FEE_CENTAVOS
+        (MINIMUM_FEE_CENTAVOS, true)
     };
 
-    let total_centavos = subtotal_centavos.saturating_add(delivery_centavos);
-    let retail_total_centavos = retail_subtotal_centavos.saturating_add(delivery_centavos);
-    let savings_centavos = (retail_total_centavos - total_centavos).max(0);
-    let savings_percent = if retail_total_centavos > 0 {
+    let total_centavos = if quote_available {
+        subtotal_centavos.saturating_add(delivery_centavos)
+    } else {
+        0
+    };
+    let retail_total_centavos = if quote_available {
+        retail_subtotal_centavos.saturating_add(delivery_centavos)
+    } else {
+        0
+    };
+    let savings_centavos = if quote_available {
+        (retail_total_centavos - total_centavos).max(0)
+    } else {
+        0
+    };
+    let savings_percent = if quote_available && retail_total_centavos > 0 {
         ((savings_centavos * 100) / retail_total_centavos) as u32
     } else {
         0
@@ -433,6 +473,7 @@ pub fn compute_quote(
         total_centavos,
         savings_centavos,
         savings_percent,
+        quote_available,
         calculated_in_microseconds: start_time.elapsed().as_micros() as u64,
     }
 }
@@ -440,6 +481,26 @@ pub fn compute_quote(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_basket_does_not_fall_back_to_minimum_delivery_fee() {
+        let lines = [
+            BasketLine {
+                slug: "tuna",
+                qty_milli: 60_000,
+            },
+            BasketLine {
+                slug: "cabbage",
+                qty_milli: 60_000,
+            },
+        ];
+        let quote = compute_quote(None, "custom", &lines);
+
+        assert!(!quote.quote_available);
+        assert_eq!(quote.delivery_peso(), "Unavailable");
+        assert_eq!(quote.total_peso(), "Unavailable");
+        assert_eq!(quote.retail_total_peso(), "Unavailable");
+    }
 
     #[test]
     fn default_seafood_quote_uses_suki_shared_centavos() {
