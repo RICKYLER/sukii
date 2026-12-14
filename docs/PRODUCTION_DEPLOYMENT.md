@@ -383,6 +383,24 @@ server {
 }
 ```
 
+### Landing-to-API client IP forwarding
+
+The landing service forwards API requests server-to-server. Configure both trust boundaries explicitly:
+
+- Set `LANDING_TRUSTED_PROXY_IPS` on the landing service to the exact IP addresses of its immediate ingress proxies. Leave it empty when browsers connect directly to the landing listener.
+- An allowlisted ingress proxy must overwrite `X-Real-IP` with the address of the connected visitor. Do not append or pass through a client-supplied value.
+- The landing service reads `X-Real-IP` only when the accepted socket peer is in `LANDING_TRUSTED_PROXY_IPS`. Missing, malformed, or duplicate values fail closed.
+- Set backend `TRUSTED_PROXY_IPS` to the exact egress IP addresses of every service that directly proxies requests to the API, including the landing service and any API ingress proxy.
+- Keep the backend listener private so untrusted clients cannot connect while claiming a trusted proxy address.
+
+Both settings accept comma-separated IP addresses, not wildcard networks. Never add a public client address or an entire private subnet as a shortcut.
+
+For an Nginx ingress in front of the landing service, the relevant location must overwrite the header:
+
+```nginx
+proxy_set_header X-Real-IP $remote_addr;
+```
+
 ```bash
 sudo ln -s /etc/nginx/sites-available/suki /etc/nginx/sites-enabled/suki
 sudo nginx -t
