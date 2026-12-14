@@ -46,19 +46,18 @@ pub fn davao_barangay_presets() -> &'static [(&'static str, &'static str, f64, f
     ]
 }
 
-fn product_photo(product: &Product) -> String {
-    if let Some(url) = product.image_url.as_deref()
-        && (url.starts_with("https://") || url.starts_with("http://"))
-    {
-        return escape_html(url);
-    }
-    if product.image.starts_with("https://")
-        || product.image.starts_with("http://")
-        || product.image.starts_with("/assets/images/")
-    {
-        return escape_html(&product.image);
-    }
-    "/assets/images/tomatoes.jpg".to_string()
+fn product_photo(product: &Product) -> Option<String> {
+    product
+        .image_url
+        .as_deref()
+        .filter(|url| url.starts_with("https://"))
+        .or_else(|| {
+            product
+                .image
+                .starts_with("/images/vendor/")
+                .then_some(product.image.as_str())
+        })
+        .map(escape_html)
 }
 
 pub(crate) fn now_secs() -> i64 {
@@ -107,14 +106,25 @@ pub fn render_customer_product_page(view: &ProductPageView<'_>) -> String {
         &view.session.account.email,
     );
     let selected = view.selected.min(view.photos.len().saturating_sub(1));
-    let (main_img, main_alt, main_caption) = match view.photos.get(selected) {
-        Some(photo) => (
-            escape_html(&photo.url),
-            escape_html(if photo.alt_text.is_empty() { &p.name } else { &photo.alt_text }),
-            photo.caption.clone(),
+    let main_media_html = match view.photos.get(selected) {
+        Some(photo) => format!(
+            r#"<img src="{url}" alt="{alt}" width="640" height="480" decoding="async" fetchpriority="high">"#,
+            url = escape_html(&photo.url),
+            alt = escape_html(if photo.alt_text.is_empty() { &p.name } else { &photo.alt_text }),
         ),
-        None => (product_photo(p), escape_html(&p.name), String::new()),
+        None => match product_photo(p) {
+            Some(url) => format!(
+                r#"<img src="{url}" alt="{alt}" width="640" height="480" decoding="async" fetchpriority="high">"#,
+                alt = escape_html(&p.name),
+            ),
+            None => r#"<div class="cust-gallery__no-photo" role="img" aria-label="No photo uploaded">No photo uploaded</div>"#.to_string(),
+        },
     };
+    let main_caption = view
+        .photos
+        .get(selected)
+        .map(|photo| photo.caption.clone())
+        .unwrap_or_default();
     let caption_html = if main_caption.is_empty() {
         String::new()
     } else {
@@ -162,7 +172,7 @@ pub fn render_customer_product_page(view: &ProductPageView<'_>) -> String {
         <div class="cust-detail-grid">
             <div id="gallery" class="cust-gallery">
                 <div class="cust-gallery__main">
-                    <img src="{main_img}" alt="{main_alt}" width="640" height="480" decoding="async" fetchpriority="high">
+                    {main_media_html}
                     {freshness}
                 </div>
                 {caption_html}
@@ -190,8 +200,7 @@ pub fn render_customer_product_page(view: &ProductPageView<'_>) -> String {
         </div>
     </div>
 </section>"##,
-        main_img = main_img,
-        main_alt = main_alt,
+        main_media_html = main_media_html,
         freshness = freshness,
         caption_html = caption_html,
         thumbs_html = thumbs_html,
@@ -374,6 +383,13 @@ pub fn render_customer_portal(view: &CustomerPortalView<'_>) -> String {
                     r#"<span class="cust-out">Out of stock</span>"#
                 };
                 let btn_disabled = if p.available { "" } else { " disabled" };
+                let img_html = match product_photo(p) {
+                    Some(img) => format!(
+                        r#"<img src="{img}" alt="{name}" width="320" height="220" loading="lazy" decoding="async">"#,
+                        name = escape_html(&p.name),
+                    ),
+                    None => r#"<div class="cust-product__no-photo" role="img" aria-label="No photo uploaded">No photo uploaded</div>"#.to_string(),
+                };
                 let local = if p.local_name.is_empty() || p.local_name == p.name {
                     String::new()
                 } else {
@@ -384,7 +400,7 @@ pub fn render_customer_portal(view: &CustomerPortalView<'_>) -> String {
                     r##"<article class="cust-product">
                         <div class="cust-product__media">
                             <a class="cust-product__link" href="/customer/product/{id}" aria-label="View photos and details for {name}">
-                                <img src="{img}" alt="{name}" width="320" height="220" loading="lazy" decoding="async">
+                                {img_html}
                             </a>
                             {badges}
                         </div>
@@ -409,7 +425,7 @@ pub fn render_customer_portal(view: &CustomerPortalView<'_>) -> String {
                             </div>
                         </div>
                     </article>"##,
-                    img = product_photo(p),
+                    img_html = img_html,
                     badges = photo_badges(p, now_secs()),
                     name = escape_html(&p.name),
                     vendor = escape_html(&p.vendor),
