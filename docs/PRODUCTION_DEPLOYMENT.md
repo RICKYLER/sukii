@@ -385,7 +385,7 @@ server {
 
 ### Landing origin configuration
 
-Set `WEB_APP_URL` on both the landing and backend services to the public HTTPS origin (for example, `https://suki.example`). It must be an origin only: no path, query, fragment, or credentials. Release builds fail at startup when it is missing or not HTTPS; only local debug builds may default to `http://localhost:3000`.
+Set `WEB_APP_URL` on both the landing and backend services to the public HTTPS origin (for example, `https://suki.example`). Set backend `APP_ORIGIN` to that exact same origin; the API validates browser mutations against it. The value must be an origin only: no path, query, fragment, or credentials. Release landing builds fail at startup when `WEB_APP_URL` is missing or not HTTPS; only local debug builds may default to `http://localhost:3000`.
 
 ### Landing-to-API client IP forwarding
 
