@@ -177,6 +177,14 @@ impl LandingState {
     }
 }
 
+fn request_visitor_ip(
+    state: &LandingState,
+    peer: Option<SocketAddr>,
+    headers: &HeaderMap,
+) -> Result<Option<IpAddr>, StatusCode> {
+    peer.map(|peer| state.client_ip(peer, headers)).transpose()
+}
+
 fn normalize_app_origin(
     value: &str,
     allow_local_http: bool,
@@ -663,12 +671,13 @@ async fn enforce_same_origin(
         }
     }
 
-    let visitor_ip = match request.extensions().get::<ConnectInfo<SocketAddr>>() {
-        Some(peer) => match state.client_ip(peer.0, request.headers()) {
-            Ok(ip) => Some(ip),
-            Err(status) => return status.into_response(),
-        },
-        None => None,
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|peer| peer.0);
+    let visitor_ip = match request_visitor_ip(&state, peer, request.headers()) {
+        Ok(ip) => ip,
+        Err(status) => return status.into_response(),
     };
 
     match visitor_ip {
@@ -3961,18 +3970,24 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-real-ip", HeaderValue::from_static("198.51.100.7"));
 
-        assert_eq!(state.client_ip(peer, &headers), Ok(proxy_ip));
+        assert_eq!(
+            request_visitor_ip(&state, Some(peer), &headers),
+            Ok(Some(proxy_ip))
+        );
 
         state.trusted_proxies.insert(proxy_ip);
-        assert_eq!(state.client_ip(peer, &headers), Ok(visitor_ip));
         assert_eq!(
-            state.client_ip(peer, &HeaderMap::new()),
+            request_visitor_ip(&state, Some(peer), &headers),
+            Ok(Some(visitor_ip))
+        );
+        assert_eq!(
+            request_visitor_ip(&state, Some(peer), &HeaderMap::new()),
             Err(StatusCode::SERVICE_UNAVAILABLE)
         );
 
         headers.append("x-real-ip", HeaderValue::from_static("203.0.113.8"));
         assert_eq!(
-            state.client_ip(peer, &headers),
+            request_visitor_ip(&state, Some(peer), &headers),
             Err(StatusCode::SERVICE_UNAVAILABLE)
         );
     }
