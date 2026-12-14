@@ -97,6 +97,7 @@ impl LandingState {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "http://localhost:3000".into());
         let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
             .build()
             .expect("HTTP client initialization must succeed");
