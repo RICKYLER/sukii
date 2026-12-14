@@ -9,7 +9,7 @@ mod templates;
 mod vendor_ui;
 
 use axum::{
-    extract::{DefaultBodyLimit, Form, Multipart, Path, Query, Request, State},
+    extract::{DefaultBodyLimit, Form, Multipart, OriginalUri, Path, Query, Request, State},
     http::{
         HeaderMap, HeaderValue, Method, StatusCode,
         header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE},
@@ -404,6 +404,7 @@ pub fn app_router(assets_dir: PathBuf, state: LandingState) -> Router {
             get(handle_reset_page).post(handle_reset_submit),
         )
         .route("/auth/google", get(handle_google_redirect))
+        .route("/api/auth/google/callback", get(handle_google_callback))
         .route("/customer", get(handle_customer_page))
         .route("/customer/product/{id}", get(handle_customer_product))
         .route("/customer/basket", post(handle_customer_basket))
@@ -970,7 +971,53 @@ async fn handle_reset_submit(
 }
 
 async fn handle_google_redirect(State(s): State<LandingState>) -> Response {
-    Redirect::temporary(&format!("{}/api/auth/google", s.api_base)).into_response()
+    match s
+        .client
+        .get(format!("{}/api/auth/google", s.api_base))
+        .send()
+        .await
+    {
+        Ok(response) => forward_oauth_redirect(response),
+        Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+    }
+}
+
+async fn handle_google_callback(
+    State(s): State<LandingState>,
+    headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
+) -> Response {
+    let path_and_query = uri
+        .path_and_query()
+        .map(|value| value.as_str())
+        .unwrap_or("/api/auth/google/callback");
+    let mut request = s.client.get(format!("{}{}", s.api_base, path_and_query));
+    if let Some(cookie) = headers.get(COOKIE) {
+        request = request.header(COOKIE, cookie);
+    }
+
+    match request.send().await {
+        Ok(response) => forward_oauth_redirect(response),
+        Err(_) => StatusCode::BAD_GATEWAY.into_response(),
+    }
+}
+
+fn forward_oauth_redirect(response: reqwest::Response) -> Response {
+    let status = response.status();
+    if !status.is_redirection() {
+        return StatusCode::BAD_GATEWAY.into_response();
+    }
+
+    let mut headers = HeaderMap::new();
+    let Some(location) = response.headers().get(LOCATION) else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    headers.insert(LOCATION, location.clone());
+    for cookie in response.headers().get_all(SET_COOKIE) {
+        headers.append(SET_COOKIE, cookie.clone());
+    }
+
+    (status, headers).into_response()
 }
 
 fn request_cookies(headers: &HeaderMap) -> &str {
