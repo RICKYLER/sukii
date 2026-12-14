@@ -298,16 +298,22 @@ pub async fn google_callback(
         s.admin_emails.check(&role, &stored_email)?;
         id
     } else {
-        let by_email: Option<(String, String, String, String)> = sqlx::query_as(
-            "SELECT id,status,role,email FROM users WHERE email=? FOR UPDATE",
+        let by_email: Option<(String, String, String, String, bool)> = sqlx::query_as(
+            "SELECT id,status,role,email,email_verified FROM users WHERE email=? FOR UPDATE",
         )
         .bind(&normalized_email)
         .fetch_optional(&mut *tx)
         .await?;
 
-        if let Some((id, status, role, stored_email)) = by_email {
+        if let Some((id, status, role, stored_email, email_verified)) = by_email {
             crate::auth::check_account_status(&status)?;
             s.admin_emails.check(&role, &stored_email)?;
+            if !email_verified {
+                return Ok(redirect_with_error(
+                    &cfg.web_redirect_base,
+                    "Sign in with your password before linking Google to this existing account.",
+                ));
+            }
             sqlx::query("UPDATE users SET google_sub=?, email_verified=TRUE WHERE id=?")
                 .bind(&info.sub)
                 .bind(&id)
