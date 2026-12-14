@@ -44,10 +44,10 @@ jobs:
       - name: Enforce Rust-only source tree
         shell: bash
         run: |
-          script_files="$(git ls-files '*.js' '*.mjs' '*.cjs' '*.jsx' '*.ts' '*.tsx')"
-          if [[ -n "$script_files" ]]; then
-            printf '%s\\n' "$script_files"
-            echo "JavaScript and TypeScript files are not allowed in SUKI." >&2
+          forbidden_web_files="$(git ls-files '*.js' '*.mjs' '*.cjs' '*.jsx' '*.ts' '*.tsx' 'package.json' 'package-lock.json' 'pnpm-lock.yaml' 'yarn.lock' 'tsconfig*.json' 'next.config.*' '.archive/web/**')"
+          if [[ -n "$forbidden_web_files" ]]; then
+            printf '%s\\n' "$forbidden_web_files"
+            echo "JavaScript, TypeScript, and Node.js web-app artifacts are not allowed in SUKI." >&2
             exit 1
           fi
       - name: Install pinned Rust toolchain
