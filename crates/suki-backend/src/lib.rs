@@ -173,9 +173,18 @@ async fn safety(
         if let Some(o) = origin_str {
             if let Ok(val) = o.parse() {
                 res.headers_mut().insert("access-control-allow-origin", val);
-                res.headers_mut().insert("access-control-allow-credentials", "true".parse().unwrap());
-                res.headers_mut().insert("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS".parse().unwrap());
-                res.headers_mut().insert("access-control-allow-headers", "Content-Type, X-Suki-Request, Authorization".parse().unwrap());
+                res.headers_mut()
+                    .insert("access-control-allow-credentials", "true".parse().unwrap());
+                res.headers_mut().insert(
+                    "access-control-allow-methods",
+                    "GET, POST, PUT, PATCH, DELETE, OPTIONS".parse().unwrap(),
+                );
+                res.headers_mut().insert(
+                    "access-control-allow-headers",
+                    "Content-Type, X-Suki-Request, Authorization"
+                        .parse()
+                        .unwrap(),
+                );
             }
         }
         return res;
@@ -199,8 +208,12 @@ async fn safety(
     if let Some(o) = origin_str {
         if is_allowed_origin {
             if let Ok(val) = o.parse() {
-                response.headers_mut().insert("access-control-allow-origin", val);
-                response.headers_mut().insert("access-control-allow-credentials", "true".parse().unwrap());
+                response
+                    .headers_mut()
+                    .insert("access-control-allow-origin", val);
+                response
+                    .headers_mut()
+                    .insert("access-control-allow-credentials", "true".parse().unwrap());
             }
         }
     }

@@ -132,11 +132,26 @@ mod photo_tests {
     fn freshness_labels_follow_davao_day() {
         assert_eq!(photo_freshness(None, T), None);
         assert_eq!(photo_freshness(Some(T), T + 30).unwrap(), "Photo just now");
-        assert_eq!(photo_freshness(Some(T), T + 600).unwrap(), "Photo 10 min ago");
-        assert_eq!(photo_freshness(Some(T), T + 7200).unwrap(), "Photo today · 5:42 AM");
-        assert_eq!(photo_freshness(Some(T), T + 86_400).unwrap(), "Photo yesterday");
-        assert_eq!(photo_freshness(Some(T), T + 5 * 86_400).unwrap(), "Photo 5 days ago");
-        assert_eq!(photo_freshness(Some(T), T + 60 * 86_400).unwrap(), "Older photo");
+        assert_eq!(
+            photo_freshness(Some(T), T + 600).unwrap(),
+            "Photo 10 min ago"
+        );
+        assert_eq!(
+            photo_freshness(Some(T), T + 7200).unwrap(),
+            "Photo today · 5:42 AM"
+        );
+        assert_eq!(
+            photo_freshness(Some(T), T + 86_400).unwrap(),
+            "Photo yesterday"
+        );
+        assert_eq!(
+            photo_freshness(Some(T), T + 5 * 86_400).unwrap(),
+            "Photo 5 days ago"
+        );
+        assert_eq!(
+            photo_freshness(Some(T), T + 60 * 86_400).unwrap(),
+            "Older photo"
+        );
     }
 }
 

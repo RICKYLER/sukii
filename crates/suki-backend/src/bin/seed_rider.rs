@@ -1,7 +1,4 @@
-use argon2::{
-    Algorithm, Argon2, Params, Version,
-    password_hash::PasswordHasher,
-};
+use argon2::{Algorithm, Argon2, Params, Version, password_hash::PasswordHasher};
 use sqlx::MySqlPool;
 use std::time::{SystemTime, UNIX_EPOCH};
 use suki_shared::auth::{ARGON2_ITERATIONS, ARGON2_LANES, ARGON2_MEMORY_KIB};

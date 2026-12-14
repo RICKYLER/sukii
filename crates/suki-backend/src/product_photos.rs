@@ -32,10 +32,7 @@ impl From<PhotoRow> for ProductPhoto {
 }
 
 /// Public: visible photos of one product from an active stall, cover first.
-pub async fn list(
-    State(s): State<App>,
-    Path(pid): Path<i64>,
-) -> Result<Json<Vec<ProductPhoto>>> {
+pub async fn list(State(s): State<App>, Path(pid): Path<i64>) -> Result<Json<Vec<ProductPhoto>>> {
     let rows: Vec<PhotoRow> = sqlx::query_as(
         "SELECT pp.id, m.public_url, pp.alt_text, pp.caption, pp.is_cover, \
          CAST(pp.position AS SIGNED) AS position, pp.captured_at \
@@ -271,7 +268,14 @@ pub async fn add(
     .execute(&mut *tx)
     .await?;
     sync(&mut tx, pid).await?;
-    audit(&mut tx, &u.id, "product.photo.add", &pid.to_string(), json!({"photo_id": object_id})).await?;
+    audit(
+        &mut tx,
+        &u.id,
+        "product.photo.add",
+        &pid.to_string(),
+        json!({"photo_id": object_id}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(Created { id: object_id }))
 }
@@ -303,7 +307,14 @@ pub async fn set_cover(
         .execute(&mut *tx)
         .await?;
     sync(&mut tx, pid).await?;
-    audit(&mut tx, &u.id, "product.photo.cover", &pid.to_string(), json!({"photo_id": photo_id})).await?;
+    audit(
+        &mut tx,
+        &u.id,
+        "product.photo.cover",
+        &pid.to_string(),
+        json!({"photo_id": photo_id}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(Acknowledged { ok: true }))
 }
@@ -326,7 +337,14 @@ pub async fn remove(
         return Err(ApiError(StatusCode::NOT_FOUND, "Photo not found".into()));
     }
     sync(&mut tx, pid).await?;
-    audit(&mut tx, &u.id, "product.photo.remove", &pid.to_string(), json!({"photo_id": photo_id})).await?;
+    audit(
+        &mut tx,
+        &u.id,
+        "product.photo.remove",
+        &pid.to_string(),
+        json!({"photo_id": photo_id}),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(Acknowledged { ok: true }))
 }

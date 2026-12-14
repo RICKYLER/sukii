@@ -170,7 +170,10 @@ fn render_gallery_panel(product: Option<&Product>, photos: &[ProductPhoto]) -> S
         let caption = if photo.caption.is_empty() {
             String::new()
         } else {
-            format!(r##"<span class="t-small muted">{}</span>"##, escape_html(&photo.caption))
+            format!(
+                r##"<span class="t-small muted">{}</span>"##,
+                escape_html(&photo.caption)
+            )
         };
         let _ = write!(
             items,
@@ -323,7 +326,10 @@ pub fn render_vendor_portal(view: &VendorPortalView<'_>) -> String {
                 "form__status is-ok"
             };
             let role = if view.is_error { "alert" } else { "status" };
-            format!(r##"<p class="{cls}" role="{role}">{}</p>"##, escape_html(msg))
+            format!(
+                r##"<p class="{cls}" role="{role}">{}</p>"##,
+                escape_html(msg)
+            )
         }
         _ => String::new(),
     };
@@ -544,7 +550,10 @@ pub fn render_vendor_portal(view: &VendorPortalView<'_>) -> String {
             "/vendor/goods".to_string(),
             String::new(),
             String::new(),
-            view.categories.first().cloned().unwrap_or_else(|| "Vegetables".into()),
+            view.categories
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Vegetables".into()),
             "kg".to_string(),
             "1000".to_string(),
             String::new(),
@@ -610,8 +619,12 @@ pub fn render_vendor_portal(view: &VendorPortalView<'_>) -> String {
     if filtered_items.is_empty() {
         let empty_msg = match view.order_filter {
             "confirm" => "No order lines are waiting for stock confirmation right now.",
-            "settled" => "Completed rider settlements for your stall will appear here with reference numbers.",
-            _ => "New Bankerohan basket items assigned to your stall appear here for stock confirmation and rider pickup.",
+            "settled" => {
+                "Completed rider settlements for your stall will appear here with reference numbers."
+            }
+            _ => {
+                "New Bankerohan basket items assigned to your stall appear here for stock confirmation and rider pickup."
+            }
         };
         let _ = write!(
             incoming_html,
@@ -916,8 +929,6 @@ pub fn render_vendor_portal(view: &VendorPortalView<'_>) -> String {
 <div class="actionbar vendor-actionbar" role="region" aria-label="Vendor quick action">
     <a class="btn btn--primary" href="#product-editor">Add stall product {arrow}</a>
 </div>"##
-
-
     );
 
     let footer = r##"<footer class="auth-footer">

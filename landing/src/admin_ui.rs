@@ -299,9 +299,10 @@ fn render_orders_tab(
             ));
 
         let mut courier_opts = String::new();
-        for u in users.iter().filter(|u| {
-            u.status == "active" && matches!(u.role.as_str(), "courier" | "admin")
-        }) {
+        for u in users
+            .iter()
+            .filter(|u| u.status == "active" && matches!(u.role.as_str(), "courier" | "admin"))
+        {
             let selected_attr = if o.courier_id.as_deref() == Some(u.id.as_str()) {
                 " selected"
             } else {
@@ -335,7 +336,11 @@ fn render_orders_tab(
         };
 
         let mut refunds_html = String::new();
-        for (rf_id, rf_amount, _) in d.refunds.iter().filter(|(_, _, status)| status == "pending") {
+        for (rf_id, rf_amount, _) in d
+            .refunds
+            .iter()
+            .filter(|(_, _, status)| status == "pending")
+        {
             let rid = escape_html(rf_id);
             let amt = escape_html(&peso(*rf_amount));
             let _ = write!(
@@ -402,7 +407,9 @@ fn render_orders_tab(
             </div>"##,
             pay_method = escape_html(&o.payment_method),
             pay_status = escape_html(&status_badge_label(&o.payment_status)),
-            goods = escape_html(&peso(o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos))),
+            goods = escape_html(&peso(
+                o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos)
+            )),
             fee = escape_html(&peso(o.delivery_fee_centavos)),
             total = escape_html(&peso(
                 o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos)
@@ -472,12 +479,18 @@ fn render_users_tab(
                 ("admin", "Admin"),
             ] {
                 let sel = if u.role == val { " selected" } else { "" };
-                let _ = write!(role_opts, r##"<option value="{val}"{sel}>{label}</option>"##);
+                let _ = write!(
+                    role_opts,
+                    r##"<option value="{val}"{sel}>{label}</option>"##
+                );
             }
             let mut status_opts = String::new();
             for val in ["active", "suspended", "deactivated", "pending"] {
                 let sel = if u.status == val { " selected" } else { "" };
-                let _ = write!(status_opts, r##"<option value="{val}"{sel}>{val}</option>"##);
+                let _ = write!(
+                    status_opts,
+                    r##"<option value="{val}"{sel}>{val}</option>"##
+                );
             }
             format!(
                 r##"<form class="vendor-inline-row" method="post" action="/admin/users/{uid}/update">
@@ -764,7 +777,10 @@ pub fn render_admin_portal(view: &AdminPortalView<'_>) -> String {
                 "form__status is-ok"
             };
             let role = if view.is_error { "alert" } else { "status" };
-            format!(r##"<p class="{cls}" role="{role}">{}</p>"##, escape_html(msg))
+            format!(
+                r##"<p class="{cls}" role="{role}">{}</p>"##,
+                escape_html(msg)
+            )
         }
         _ => String::new(),
     };
@@ -800,13 +816,7 @@ pub fn render_admin_portal(view: &AdminPortalView<'_>) -> String {
             view.users,
             arrow,
         ),
-        "users" => render_users_tab(
-            &acc.id,
-            view.users,
-            view.categories,
-            view.user_query,
-            arrow,
-        ),
+        "users" => render_users_tab(&acc.id, view.users, view.categories, view.user_query, arrow),
         "reports" => render_reports_tab(view.reports, view.audit_logs),
         "settings" => render_settings_tab(view.settings, arrow),
         _ => render_approvals_tab(view.pending_approvals, arrow),
@@ -942,7 +952,14 @@ mod tests {
             chat_retention_days: 30,
         };
 
-        for tab in ["approvals", "payments", "orders", "users", "reports", "settings"] {
+        for tab in [
+            "approvals",
+            "payments",
+            "orders",
+            "users",
+            "reports",
+            "settings",
+        ] {
             let html = render_admin_portal(&AdminPortalView {
                 session: &session,
                 tab,

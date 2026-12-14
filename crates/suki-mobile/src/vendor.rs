@@ -3,7 +3,9 @@ use crate::{
     api::delay,
     orders::catch_up,
     refresh_catalog,
-    staff::{format_centavos_input, format_milli_input, parse_peso_to_centavos, parse_unit_to_milli},
+    staff::{
+        format_centavos_input, format_milli_input, parse_peso_to_centavos, parse_unit_to_milli,
+    },
 };
 use dioxus::{html::FileData, prelude::*};
 use futures_util::{FutureExt, StreamExt};
@@ -78,7 +80,12 @@ pub fn VendorDashboard(vendor_id: String) -> Element {
         .count();
     let active_items_count = all_items
         .iter()
-        .filter(|r| !matches!(r.order_status.as_str(), "delivered" | "completed" | "canceled"))
+        .filter(|r| {
+            !matches!(
+                r.order_status.as_str(),
+                "delivered" | "completed" | "canceled"
+            )
+        })
         .count();
     let settled_centavos: i64 = all_items
         .iter()
@@ -104,7 +111,10 @@ pub fn VendorDashboard(vendor_id: String) -> Element {
             "confirm" => can_confirm_status(&r.order_status),
             "settled" => r.settlement_recorded,
             "all" => true,
-            _ => !matches!(r.order_status.as_str(), "delivered" | "completed" | "canceled"),
+            _ => !matches!(
+                r.order_status.as_str(),
+                "delivered" | "completed" | "canceled"
+            ),
         })
         .cloned()
         .collect();

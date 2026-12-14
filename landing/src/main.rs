@@ -9,6 +9,7 @@ mod templates;
 mod vendor_ui;
 
 use axum::{
+    Json, Router,
     extract::{DefaultBodyLimit, Form, Multipart, OriginalUri, Path, Query, Request, State},
     http::{
         HeaderMap, HeaderValue, Method, StatusCode,
@@ -17,7 +18,6 @@ use axum::{
     middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -36,12 +36,13 @@ use suki_shared::{
     },
     catalog::{
         CreateProductDto, MAX_PHOTO_BYTES, Product, ProductAvailability, ProductPhoto,
-        UpdatePriceDto,
-        VendorPaymentProfile,
+        UpdatePriceDto, VendorPaymentProfile,
     },
     crypto::IntegrityReport,
     delivery::{DeliveryQuote, WeightedDestination, grams_rounded_up, line_weight_milligrams},
-    orders::{Assignment, Checkout, CheckoutItem, CheckoutResult, Order, OrderDetail, Purchase, Status},
+    orders::{
+        Assignment, Checkout, CheckoutItem, CheckoutResult, Order, OrderDetail, Purchase, Status,
+    },
     payments::{CashCollection, Evidence, Payment, PaymentMethod, RefundReference, Verification},
     realtime::{ChatMessage, LocationSnapshot, MessageInput, Position},
     reviews::Reputation,
@@ -377,7 +378,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(3000);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    info!("Suki Davao Pure Rust Landing Page starting on http://{}", addr);
+    info!(
+        "Suki Davao Pure Rust Landing Page starting on http://{}",
+        addr
+    );
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app).await?;
@@ -422,10 +426,7 @@ pub fn app_router(assets_dir: PathBuf, state: LandingState) -> Router {
             "/rider/orders/{id}/items/{item_id}/purchase",
             post(handle_rider_purchase),
         )
-        .route(
-            "/rider/orders/{id}/reconcile",
-            post(handle_rider_reconcile),
-        )
+        .route("/rider/orders/{id}/reconcile", post(handle_rider_reconcile))
         .route(
             "/rider/orders/{id}/collect-cash",
             post(handle_rider_collect_cash),
@@ -440,7 +441,10 @@ pub fn app_router(assets_dir: PathBuf, state: LandingState) -> Router {
         )
         .route("/rider/orders/{id}/messages", post(handle_rider_message))
         .route("/vendor", get(handle_vendor_page))
-        .route("/vendor/payment-profile", post(handle_vendor_payment_profile))
+        .route(
+            "/vendor/payment-profile",
+            post(handle_vendor_payment_profile),
+        )
         .route(
             "/vendor/goods",
             post(handle_vendor_create_product)
@@ -469,15 +473,24 @@ pub fn app_router(assets_dir: PathBuf, state: LandingState) -> Router {
             "/vendor/goods/{id}/availability",
             post(handle_vendor_availability),
         )
-        .route("/vendor/items/{id}/confirm", post(handle_vendor_confirm_item))
+        .route(
+            "/vendor/items/{id}/confirm",
+            post(handle_vendor_confirm_item),
+        )
         .route("/vendor/orders/{id}/messages", post(handle_vendor_message))
         .route("/admin", get(handle_admin_page))
         .route("/admin/users/{id}/approve", post(handle_admin_approve))
         .route("/admin/users/{id}/reject", post(handle_admin_reject))
         .route("/admin/users/{id}/update", post(handle_admin_user_update))
-        .route("/admin/payments/{id}/verify", post(handle_admin_verify_payment))
+        .route(
+            "/admin/payments/{id}/verify",
+            post(handle_admin_verify_payment),
+        )
         .route("/admin/orders/{id}/assign", post(handle_admin_assign_order))
-        .route("/admin/refunds/{id}/process", post(handle_admin_process_refund))
+        .route(
+            "/admin/refunds/{id}/process",
+            post(handle_admin_process_refund),
+        )
         .route("/admin/categories", post(handle_admin_create_category))
         .route("/admin/settings", post(handle_admin_update_settings))
         .route("/images/vendor/{name}", get(handle_vendor_image))
@@ -645,7 +658,11 @@ async fn handle_login_submit(
                 status_is_error: true,
                 ..Default::default()
             };
-            (StatusCode::SERVICE_UNAVAILABLE, Html(render_login_page(&state))).into_response()
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Html(render_login_page(&state)),
+            )
+                .into_response()
         }
     }
 }
@@ -666,13 +683,19 @@ async fn handle_register_submit(
 
     let mut errors = BTreeMap::new();
     if name.len() < 2 {
-        errors.insert("name", "Enter your full name (at least 2 characters).".into());
+        errors.insert(
+            "name",
+            "Enter your full name (at least 2 characters).".into(),
+        );
     }
     if !email.contains('@') || email.len() < 5 {
         errors.insert("email", "Enter a valid email address with an @.".into());
     }
     if phone.len() < 7 {
-        errors.insert("phone", "Enter a valid mobile number (at least 7 digits).".into());
+        errors.insert(
+            "phone",
+            "Enter a valid mobile number (at least 7 digits).".into(),
+        );
     }
     if !matches!(role.as_str(), "customer" | "vendor" | "courier") {
         errors.insert("role", "Select Customer, Vendor, or Delivery Rider.".into());
@@ -728,10 +751,9 @@ async fn handle_register_submit(
                 .json::<suki_shared::auth::RegistrationResult>()
                 .await
                 .ok();
-            if parsed
-                .as_ref()
-                .is_some_and(|r| r.status == suki_shared::auth::AccountStatus::PendingApproval.as_str())
-            {
+            if parsed.as_ref().is_some_and(|r| {
+                r.status == suki_shared::auth::AccountStatus::PendingApproval.as_str()
+            }) {
                 return Redirect::to("/login?registered=pending").into_response();
             }
             if let Ok(login_res) = s
@@ -789,7 +811,11 @@ async fn handle_register_submit(
                 status_is_error: true,
                 ..Default::default()
             };
-            (StatusCode::SERVICE_UNAVAILABLE, Html(render_register_page(&state))).into_response()
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Html(render_register_page(&state)),
+            )
+                .into_response()
         }
     }
 }
@@ -1278,7 +1304,12 @@ async fn handle_customer_page(
     }
 
     let products_fut = async {
-        match s.client.get(format!("{}/api/products", s.api_base)).send().await {
+        match s
+            .client
+            .get(format!("{}/api/products", s.api_base))
+            .send()
+            .await
+        {
             Ok(r) if r.status().is_success() => r.json::<Vec<Product>>().await.unwrap_or_default(),
             _ => Vec::new(),
         }
@@ -1299,8 +1330,7 @@ async fn handle_customer_page(
         if let Ok(hv) = HeaderValue::from_str(&cookie_hdr) {
             retry_headers.insert(COOKIE, hv);
         }
-        let Some((_, next_cookies, next_set)) =
-            authenticate_or_refresh(&s, &retry_headers).await
+        let Some((_, next_cookies, next_set)) = authenticate_or_refresh(&s, &retry_headers).await
         else {
             return Redirect::to("/login").into_response();
         };
@@ -1436,7 +1466,12 @@ async fn handle_customer_product(
     if session.account.role != Role::Customer.as_str() {
         return Redirect::to("/account").into_response();
     }
-    let products: Vec<Product> = match s.client.get(format!("{}/api/products", s.api_base)).send().await {
+    let products: Vec<Product> = match s
+        .client
+        .get(format!("{}/api/products", s.api_base))
+        .send()
+        .await
+    {
         Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
         _ => Vec::new(),
     };
@@ -1459,7 +1494,9 @@ async fn handle_customer_product(
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => r.json::<Vec<Order>>().await.map(|o| o.len()).unwrap_or(0),
+        Ok(r) if r.status().is_success() => {
+            r.json::<Vec<Order>>().await.map(|o| o.len()).unwrap_or(0)
+        }
         _ => 0,
     };
     let basket = parse_basket_cookie(&cookie_hdr);
@@ -1626,7 +1663,12 @@ async fn handle_customer_checkout(
         return customer_redirect("/customer?err=Your+basket+is+empty.#basket");
     }
 
-    let products = match s.client.get(format!("{}/api/products", s.api_base)).send().await {
+    let products = match s
+        .client
+        .get(format!("{}/api/products", s.api_base))
+        .send()
+        .await
+    {
         Ok(r) if r.status().is_success() => r.json::<Vec<Product>>().await.unwrap_or_default(),
         _ => Vec::new(),
     };
@@ -1649,7 +1691,9 @@ async fn handle_customer_checkout(
     let mut total_mg: i64 = 0;
     for (key, qty_milli) in basket {
         if let Ok(pid) = key.parse::<i64>()
-            && let Some(p) = products.iter().find(|item| item.id == pid && item.available)
+            && let Some(p) = products
+                .iter()
+                .find(|item| item.id == pid && item.available)
         {
             if let Some(mg) = line_weight_milligrams(p.weight_grams, qty_milli) {
                 total_mg = total_mg.saturating_add(mg);
@@ -1662,9 +1706,7 @@ async fn handle_customer_checkout(
         }
     }
     if checkout_items.is_empty() {
-        return customer_redirect(
-            "/customer?err=Selected+items+are+unavailable.#basket",
-        );
+        return customer_redirect("/customer?err=Selected+items+are+unavailable.#basket");
     }
 
     let weight_grams = grams_rounded_up(total_mg).unwrap_or(1).max(1);
@@ -1784,9 +1826,9 @@ async fn handle_customer_submit_payment(
     let mut out = HeaderMap::new();
     append_set_cookies(&mut out, &refreshed_cookies);
     let dest = match res {
-        Ok(r) if r.status().is_success() => format!(
-            "/customer?order={enc_id}&msg=GCash+reference+submitted.#orders"
-        ),
+        Ok(r) if r.status().is_success() => {
+            format!("/customer?order={enc_id}&msg=GCash+reference+submitted.#orders")
+        }
         Ok(r) => {
             let err = extract_api_error(r)
                 .await
@@ -1881,7 +1923,8 @@ async fn handle_rider_page(
     headers: HeaderMap,
     Query(q): Query<RiderQuery>,
 ) -> Response {
-    let Some((session, cookie_hdr, refreshed_cookies)) = authenticate_or_refresh(&s, &headers).await
+    let Some((session, cookie_hdr, refreshed_cookies)) =
+        authenticate_or_refresh(&s, &headers).await
     else {
         return Redirect::to("/login").into_response();
     };
@@ -2297,9 +2340,7 @@ async fn handle_account_page(
         out.insert(LOCATION, HeaderValue::from_static("/admin"));
         return (StatusCode::SEE_OTHER, out).into_response();
     }
-    if session.account.role == Role::Customer.as_str()
-        && q.view.as_deref() != Some("profile")
-    {
+    if session.account.role == Role::Customer.as_str() && q.view.as_deref() != Some("profile") {
         out.insert(LOCATION, HeaderValue::from_static("/customer"));
         return (StatusCode::SEE_OTHER, out).into_response();
     }
@@ -2324,9 +2365,7 @@ fn vendor_redirect_dest(key: &str, value: &str, anchor: &str) -> String {
     let encoded: String = value
         .bytes()
         .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
-                (b as char).to_string()
-            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
             b' ' => "+".to_string(),
             _ => format!("%{:02X}", b),
         })
@@ -2381,7 +2420,8 @@ async fn handle_vendor_page(
     headers: HeaderMap,
     Query(q): Query<VendorQuery>,
 ) -> Response {
-    let Some((session, cookie_hdr, refreshed_cookies)) = authenticate_or_refresh(&s, &headers).await
+    let Some((session, cookie_hdr, refreshed_cookies)) =
+        authenticate_or_refresh(&s, &headers).await
     else {
         return Redirect::to("/login").into_response();
     };
@@ -2634,11 +2674,13 @@ async fn handle_vendor_photo_add(
             "photo" => {
                 let filename = field.file_name().unwrap_or("photo.jpg").to_string();
                 let Ok(bytes) = field.bytes().await else {
-                    let dest = vendor_redirect_dest("err", "Could not read uploaded photo.", &anchor);
+                    let dest =
+                        vendor_redirect_dest("err", "Could not read uploaded photo.", &anchor);
                     return vendor_redirect_response(out, &dest);
                 };
                 if bytes.len() > MAX_PHOTO_BYTES {
-                    let dest = vendor_redirect_dest("err", "Photo must be no larger than 5 MiB.", &anchor);
+                    let dest =
+                        vendor_redirect_dest("err", "Photo must be no larger than 5 MiB.", &anchor);
                     return vendor_redirect_response(out, &dest);
                 }
                 if !bytes.is_empty() {
@@ -2653,7 +2695,10 @@ async fn handle_vendor_photo_add(
         return vendor_redirect_response(out, &dest);
     };
     let form = reqwest::multipart::Form::new()
-        .part("photo", reqwest::multipart::Part::bytes(bytes).file_name(filename))
+        .part(
+            "photo",
+            reqwest::multipart::Part::bytes(bytes).file_name(filename),
+        )
         .text("caption", caption.trim().to_string());
     let res = s
         .client
@@ -2665,7 +2710,9 @@ async fn handle_vendor_photo_add(
         .send()
         .await;
     let dest = match res {
-        Ok(r) if r.status().is_success() => vendor_redirect_dest("msg", "Photo added to gallery.", &anchor),
+        Ok(r) if r.status().is_success() => {
+            vendor_redirect_dest("msg", "Photo added to gallery.", &anchor)
+        }
         Ok(r) => {
             let err = extract_api_error(r)
                 .await
@@ -2686,7 +2733,10 @@ async fn handle_vendor_photo_cover(
         &s,
         &headers,
         reqwest::Method::PUT,
-        format!("/api/vendor/goods/{pid}/photos/{}/cover", encode_url_param(&photo_id)),
+        format!(
+            "/api/vendor/goods/{pid}/photos/{}/cover",
+            encode_url_param(&photo_id)
+        ),
         &serde_json::json!({}),
         "Cover photo updated.",
         "Could not change the cover photo.",
@@ -2704,7 +2754,10 @@ async fn handle_vendor_photo_delete(
         &s,
         &headers,
         reqwest::Method::DELETE,
-        format!("/api/vendor/goods/{pid}/photos/{}", encode_url_param(&photo_id)),
+        format!(
+            "/api/vendor/goods/{pid}/photos/{}",
+            encode_url_param(&photo_id)
+        ),
         &serde_json::json!({}),
         "Photo removed.",
         "Could not remove the photo.",
@@ -2883,7 +2936,8 @@ async fn handle_vendor_message(
     Path(order_id): Path<String>,
     Form(form): Form<VendorMessageForm>,
 ) -> Response {
-    let Some((session, cookie_hdr, refreshed_cookies)) = authenticate_or_refresh(&s, &headers).await
+    let Some((session, cookie_hdr, refreshed_cookies)) =
+        authenticate_or_refresh(&s, &headers).await
     else {
         return Redirect::to("/login").into_response();
     };
@@ -3007,7 +3061,8 @@ async fn handle_admin_page(
     headers: HeaderMap,
     Query(q): Query<AdminQuery>,
 ) -> Response {
-    let Some((session, cookie_hdr, refreshed_cookies)) = authenticate_or_refresh(&s, &headers).await
+    let Some((session, cookie_hdr, refreshed_cookies)) =
+        authenticate_or_refresh(&s, &headers).await
     else {
         return Redirect::to("/login").into_response();
     };
@@ -3031,7 +3086,9 @@ async fn handle_admin_page(
             .send()
             .await
         {
-            Ok(r) if r.status().is_success() => r.json::<Vec<PendingApplicant>>().await.unwrap_or_default(),
+            Ok(r) if r.status().is_success() => {
+                r.json::<Vec<PendingApplicant>>().await.unwrap_or_default()
+            }
             _ => Vec::new(),
         }
     };
@@ -3104,7 +3161,9 @@ async fn handle_admin_page(
                 .send()
                 .await
             {
-                Ok(r) if r.status().is_success() => r.json::<Vec<AuditEntry>>().await.unwrap_or_default(),
+                Ok(r) if r.status().is_success() => {
+                    r.json::<Vec<AuditEntry>>().await.unwrap_or_default()
+                }
                 _ => Vec::new(),
             }
         } else {
@@ -3517,17 +3576,22 @@ async fn vendor_goods_upload(
             "price_pesos" => price_pesos_raw = field.text().await.unwrap_or_default(),
             "price_centavos" => price_centavos_raw = field.text().await.unwrap_or_default(),
             "photo" => {
-                let filename = field
-                    .file_name()
-                    .unwrap_or("product.jpg")
-                    .to_string();
+                let filename = field.file_name().unwrap_or("product.jpg").to_string();
                 let Ok(bytes) = field.bytes().await else {
-                    let dest = vendor_redirect_dest("err", "Could not read uploaded photo.", "#product-editor");
+                    let dest = vendor_redirect_dest(
+                        "err",
+                        "Could not read uploaded photo.",
+                        "#product-editor",
+                    );
                     return vendor_redirect_response(out, &dest);
                 };
                 if !bytes.is_empty() {
                     if bytes.len() > MAX_PHOTO_BYTES {
-                        let dest = vendor_redirect_dest("err", "Photo must be no larger than 5 MiB.", "#product-editor");
+                        let dest = vendor_redirect_dest(
+                            "err",
+                            "Photo must be no larger than 5 MiB.",
+                            "#product-editor",
+                        );
                         return vendor_redirect_response(out, &dest);
                     }
                     photo_bytes = Some((bytes.to_vec(), filename));
@@ -3540,7 +3604,13 @@ async fn vendor_goods_upload(
     let parsed_price = (!price_pesos_raw.trim().is_empty())
         .then(|| parse_peso_to_centavos(&price_pesos_raw))
         .flatten()
-        .or_else(|| price_centavos_raw.trim().parse::<i64>().ok().filter(|c| *c > 0));
+        .or_else(|| {
+            price_centavos_raw
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .filter(|c| *c > 0)
+        });
     let (Ok(weight_grams), Some(price_centavos)) =
         (weight_grams_raw.trim().parse::<i64>(), parsed_price)
     else {
@@ -3678,10 +3748,9 @@ async fn handle_calculate_quote(
     let mut lines = Vec::new();
 
     for item in &payload.items {
-        if let Some(catalog_item) = catalog
-            .iter()
-            .find(|p| p.name.eq_ignore_ascii_case(&item.name) || p.slug.eq_ignore_ascii_case(&item.name))
-        {
+        if let Some(catalog_item) = catalog.iter().find(|p| {
+            p.name.eq_ignore_ascii_case(&item.name) || p.slug.eq_ignore_ascii_case(&item.name)
+        }) {
             let qty_milli = (item.qty * 1000.0).round() as i64;
             if qty_milli > 0 {
                 lines.push(data::BasketLine {
@@ -3731,8 +3800,14 @@ mod tests {
     #[tokio::test]
     async fn rendered_landing_page_contains_zero_javascript_and_zero_external_css() {
         let html = response_html(handle_index(Query(PageQuery::default())).await).await;
-        assert!(!html.contains("<script"), "HTML must contain zero <script> tags");
-        assert!(!html.contains(".js"), "HTML must contain zero .js references");
+        assert!(
+            !html.contains("<script"),
+            "HTML must contain zero <script> tags"
+        );
+        assert!(
+            !html.contains(".js"),
+            "HTML must contain zero .js references"
+        );
         assert!(!html.contains("/assets/kit/"));
         assert!(html.contains("Bankerohan Public Market"));
         assert!(!html.contains("Agdao Public Market"));
@@ -3756,7 +3831,7 @@ mod tests {
         let added_html = response_html(
             handle_index(Query(PageQuery {
                 action: Some("add:mangoes".to_string()),
-                ..Default::default()    
+                ..Default::default()
             }))
             .await,
         )
@@ -3988,15 +4063,16 @@ mod tests {
             COOKIE,
             HeaderValue::from_str(&format!("{SESSION_COOKIE}={token}")).unwrap(),
         );
-        let non_vendor = handle_vendor_page(
-            State(state),
-            hdrs,
-            Query(VendorQuery::default()),
-        )
-        .await;
+        let non_vendor =
+            handle_vendor_page(State(state), hdrs, Query(VendorQuery::default())).await;
         assert_eq!(non_vendor.status(), StatusCode::SEE_OTHER);
         assert_eq!(
-            non_vendor.headers().get(LOCATION).unwrap().to_str().unwrap(),
+            non_vendor
+                .headers()
+                .get(LOCATION)
+                .unwrap()
+                .to_str()
+                .unwrap(),
             "/account"
         );
     }
@@ -4074,8 +4150,7 @@ mod tests {
             COOKIE,
             HeaderValue::from_str(&format!("{SESSION_COOKIE}={token}")).unwrap(),
         );
-        let non_admin =
-            handle_admin_page(State(state), hdrs, Query(AdminQuery::default())).await;
+        let non_admin = handle_admin_page(State(state), hdrs, Query(AdminQuery::default())).await;
         assert_eq!(non_admin.status(), StatusCode::SEE_OTHER);
         assert_eq!(
             non_admin.headers().get(LOCATION).unwrap().to_str().unwrap(),

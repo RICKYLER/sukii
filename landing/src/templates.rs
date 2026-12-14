@@ -663,7 +663,11 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
     ];
     let mut tabs_html = String::new();
     for (slug, label) in presets {
-        let selected = if quote.active_preset == slug { "true" } else { "false" };
+        let selected = if quote.active_preset == slug {
+            "true"
+        } else {
+            "false"
+        };
         let _ = write!(
             tabs_html,
             r##"<a class="tab" href="{href}" aria-selected="{selected}">{label}</a>"##,
@@ -1079,7 +1083,8 @@ pub(crate) fn render_order_chat(props: &OrderChatProps<'_>) -> String {
             escape_html(props.empty_text)
         )
     } else {
-        let mut list = String::from(r##"<div class="suki-chat__list" role="log" aria-live="polite">"##);
+        let mut list =
+            String::from(r##"<div class="suki-chat__list" role="log" aria-live="polite">"##);
         for msg in props.messages {
             let is_self = msg.sender_role == props.viewer_role;
             let bubble_cls = if is_self {
@@ -1120,7 +1125,9 @@ pub(crate) fn render_order_chat(props: &OrderChatProps<'_>) -> String {
     let chips_html = if props.quick_replies.is_empty() {
         String::new()
     } else {
-        let mut chips = String::from(r##"<div class="suki-chat__chips" role="group" aria-label="Quick replies">"##);
+        let mut chips = String::from(
+            r##"<div class="suki-chat__chips" role="group" aria-label="Quick replies">"##,
+        );
         for reply in props.quick_replies {
             let reply_esc = escape_html(reply);
             if props.use_js_fill_chips {

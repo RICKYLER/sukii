@@ -226,13 +226,20 @@ pub fn OrderScreen(id: String) -> Element {
     let is_rider_only = user
         .as_ref()
         .is_some_and(|u| u.has_role(Role::Rider) && !u.has_role(Role::Admin));
-    let shell_class = if is_rider_only { "rider-order-shell" } else { "" };
-    let rider_total_due = data.as_ref().map(|d| {
-        d.order
-            .final_goods_centavos
-            .unwrap_or(d.order.goods_subtotal_centavos)
-            + d.order.delivery_fee_centavos
-    }).unwrap_or_default();
+    let shell_class = if is_rider_only {
+        "rider-order-shell"
+    } else {
+        ""
+    };
+    let rider_total_due = data
+        .as_ref()
+        .map(|d| {
+            d.order
+                .final_goods_centavos
+                .unwrap_or(d.order.goods_subtotal_centavos)
+                + d.order.delivery_fee_centavos
+        })
+        .unwrap_or_default();
     let rider_nav_url = data
         .as_ref()
         .map(|d| {

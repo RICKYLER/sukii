@@ -321,7 +321,9 @@ pub(crate) async fn sanitize_with_profile(
         reader.limits(limits);
 
         let mut decoder = reader.into_decoder().map_err(|_| invalid())?;
-        let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+        let orientation = decoder
+            .orientation()
+            .unwrap_or(image::metadata::Orientation::NoTransforms);
         let mut image = DynamicImage::from_decoder(decoder).map_err(|_| invalid())?;
         image.apply_orientation(orientation);
 
@@ -565,7 +567,10 @@ mod tests {
         assert_eq!(decoded_product.width(), 1200);
         assert_eq!(decoded_product.height(), 800);
         let corner = decoded_product.to_rgb8().get_pixel(10, 10).0;
-        assert!(corner[0] > 245 && corner[1] > 245 && corner[2] > 245, "transparent pixel must flatten to white, got {corner:?}");
+        assert!(
+            corner[0] > 245 && corner[1] > 245 && corner[2] > 245,
+            "transparent pixel must flatten to white, got {corner:?}"
+        );
 
         let permit2 = UPLOADS.acquire().await.expect("avatar permit");
         let avatar_out = sanitize_with_profile(raw, permit2, PhotoProfile::Avatar)

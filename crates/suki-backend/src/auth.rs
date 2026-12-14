@@ -14,9 +14,9 @@ pub use suki_shared::auth::{Account, Login, Registration};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use ring::rand::{SecureRandom, SystemRandom};
 use suki_shared::auth::{
-    ARGON2_ITERATIONS, ARGON2_LANES, ARGON2_MEMORY_KIB, ForgotPasswordRequest,
-    PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES, RegistrationResult, ResetPasswordRequest, Role,
-    SESSION_COOKIE, SessionAccount, SessionToken,
+    ARGON2_ITERATIONS, ARGON2_LANES, ARGON2_MEMORY_KIB, ForgotPasswordRequest, PASSWORD_MAX_BYTES,
+    PASSWORD_MIN_BYTES, RegistrationResult, ResetPasswordRequest, Role, SESSION_COOKIE,
+    SessionAccount, SessionToken,
 };
 
 #[derive(Clone, Default)]

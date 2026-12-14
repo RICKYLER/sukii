@@ -100,7 +100,13 @@ async fn quote_inner(
         (settings.pickup_lat, settings.pickup_lng)
     };
     let meters = if s.maps_key.is_empty() && allow_dev_fallback {
-        dev_haversine_meters(origin_lat, origin_lng, v.lat, v.lng, settings.max_distance_meters)
+        dev_haversine_meters(
+            origin_lat,
+            origin_lng,
+            v.lat,
+            v.lng,
+            settings.max_distance_meters,
+        )
     } else {
         let response=s.client.post(&s.maps_url).header("X-Goog-Api-Key",&s.maps_key).header("X-Goog-FieldMask","routes.distanceMeters").json(&json!({"origin":{"location":{"latLng":{"latitude":origin_lat,"longitude":origin_lng}}},"destination":{"location":{"latLng":{"latitude":v.lat,"longitude":v.lng}}},"travelMode":"DRIVE","routingPreference":"TRAFFIC_UNAWARE","computeAlternativeRoutes":false})).send().await.map_err(|_|ApiError(StatusCode::BAD_GATEWAY,"Route service unavailable; please retry".into()))?;
         if !response.status().is_success() {
@@ -162,9 +168,16 @@ mod tests {
 
     #[test]
     fn dev_haversine_meters_stays_within_davao_bounds() {
-        let poblacion = dev_haversine_meters(BANKEROHAN_LAT, BANKEROHAN_LNG, 7.0731, 125.6128, 30_000);
+        let poblacion =
+            dev_haversine_meters(BANKEROHAN_LAT, BANKEROHAN_LNG, 7.0731, 125.6128, 30_000);
         let toril = dev_haversine_meters(BANKEROHAN_LAT, BANKEROHAN_LNG, 7.0186, 125.4975, 30_000);
-        assert!((1_000..=5_000).contains(&poblacion), "unexpected poblacion meters: {poblacion}");
-        assert!((10_000..=20_000).contains(&toril), "unexpected toril meters: {toril}");
+        assert!(
+            (1_000..=5_000).contains(&poblacion),
+            "unexpected poblacion meters: {poblacion}"
+        );
+        assert!(
+            (10_000..=20_000).contains(&toril),
+            "unexpected toril meters: {toril}"
+        );
     }
 }

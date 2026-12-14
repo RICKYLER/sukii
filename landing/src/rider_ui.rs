@@ -90,7 +90,9 @@ fn next_action_hint(order: &Order) -> &'static str {
     }
 }
 
-fn next_rider_transition(detail: &OrderDetail) -> Option<(&'static str, &'static str, &'static str)> {
+fn next_rider_transition(
+    detail: &OrderDetail,
+) -> Option<(&'static str, &'static str, &'static str)> {
     let o = &detail.order;
     match o.status.as_str() {
         "paid" | "confirmed" => Some((
@@ -192,8 +194,8 @@ fn render_mobile_action_bar(selected: Option<&OrderDetail>, filter: &str) -> Str
     }
 
     if o.status == "out_for_delivery" && o.is_cod() && o.payment_status == "cod_pending" {
-        let cash_due = o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos)
-            + o.delivery_fee_centavos;
+        let cash_due =
+            o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos) + o.delivery_fee_centavos;
         return format!(
             r##"<nav class="actionbar rider-actionbar" aria-label="Quick rider action">
     <a class="btn btn--primary rider-actionbar__btn" href="#cod-handoff">Collect COD · {due} {arrow}</a>
@@ -252,9 +254,7 @@ pub fn render_rider_portal(view: &RiderPortalView<'_>) -> String {
             o.status == "out_for_delivery" && o.is_cod() && o.payment_status == "cod_pending"
         })
         .map(|o| {
-            o.final_goods_centavos
-                .unwrap_or(o.goods_subtotal_centavos)
-                + o.delivery_fee_centavos
+            o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos) + o.delivery_fee_centavos
         })
         .sum();
 
@@ -306,7 +306,10 @@ pub fn render_rider_portal(view: &RiderPortalView<'_>) -> String {
             </div>"##,
         );
     } else {
-        let selected_id = view.selected_order.map(|d| d.order.id.as_str()).unwrap_or("");
+        let selected_id = view
+            .selected_order
+            .map(|d| d.order.id.as_str())
+            .unwrap_or("");
         for o in &filtered {
             let sel_cls = if o.id == selected_id {
                 " is-selected"
@@ -399,9 +402,7 @@ pub fn render_rider_portal(view: &RiderPortalView<'_>) -> String {
         } else {
             "rider-filter"
         };
-        format!(
-            r##"<a class="{cls}" href="/rider?filter={key}#queue">{label}</a>"##
-        )
+        format!(r##"<a class="{cls}" href="/rider?filter={key}#queue">{label}</a>"##)
     })
     .collect::<Vec<_>>()
     .join("");
@@ -574,7 +575,8 @@ fn render_workspace(
 
     let o = &detail.order;
     let arrow = render_arrow_svg();
-    let total = o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos) + o.delivery_fee_centavos;
+    let total =
+        o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos) + o.delivery_fee_centavos;
     let km = o.distance_meters as f64 / 1000.0;
     let weight_display = o
         .weight_grams
@@ -782,7 +784,10 @@ fn render_workspace(
                 checked = checked,
             );
         }
-        let all_recorded = detail.items.iter().all(|i| i.actual_cost_centavos.is_some());
+        let all_recorded = detail
+            .items
+            .iter()
+            .all(|i| i.actual_cost_centavos.is_some());
         let disabled = if all_recorded { "" } else { " disabled" };
         let _ = write!(
             out,
@@ -812,7 +817,11 @@ fn render_workspace(
                 .actual_cost_centavos
                 .unwrap_or(item.estimated_cost_centavos);
             let qty_milli = item.actual_quantity_milli.unwrap_or(item.quantity_milli);
-            let qty_str = format!("{} {}", format_milli_input(qty_milli), escape_html(&item.unit));
+            let qty_str = format!(
+                "{} {}",
+                format_milli_input(qty_milli),
+                escape_html(&item.unit)
+            );
             let _ = write!(
                 out,
                 r##"<li>
@@ -830,8 +839,8 @@ fn render_workspace(
     }
 
     if o.is_cod() && o.payment_status == "cod_pending" && o.status == "out_for_delivery" {
-        let cash_due = o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos)
-            + o.delivery_fee_centavos;
+        let cash_due =
+            o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos) + o.delivery_fee_centavos;
         let cash_due_pesos = format_centavos_input(cash_due);
         let _ = write!(
             out,

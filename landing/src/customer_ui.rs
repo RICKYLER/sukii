@@ -71,7 +71,11 @@ pub(crate) fn now_secs() -> i64 {
 fn photo_badges(product: &Product, now: i64) -> String {
     let mut out = String::new();
     if let Some(label) = photo_freshness(product.photos_updated_at, now) {
-        let _ = write!(out, r##"<span class="cust-chip">{}</span>"##, escape_html(&label));
+        let _ = write!(
+            out,
+            r##"<span class="cust-chip">{}</span>"##,
+            escape_html(&label)
+        );
     }
     if product.photo_count > 1 {
         let _ = write!(
@@ -110,7 +114,11 @@ pub fn render_customer_product_page(view: &ProductPageView<'_>) -> String {
         Some(photo) => format!(
             r#"<img src="{url}" alt="{alt}" width="640" height="480" decoding="async" fetchpriority="high">"#,
             url = escape_html(&photo.url),
-            alt = escape_html(if photo.alt_text.is_empty() { &p.name } else { &photo.alt_text }),
+            alt = escape_html(if photo.alt_text.is_empty() {
+                &p.name
+            } else {
+                &photo.alt_text
+            }),
         ),
         None => match product_photo(p) {
             Some(url) => format!(
@@ -128,13 +136,24 @@ pub fn render_customer_product_page(view: &ProductPageView<'_>) -> String {
     let caption_html = if main_caption.is_empty() {
         String::new()
     } else {
-        format!(r##"<p class="t-small muted">{}</p>"##, escape_html(&main_caption))
+        format!(
+            r##"<p class="t-small muted">{}</p>"##,
+            escape_html(&main_caption)
+        )
     };
     let mut thumbs = String::new();
     if view.photos.len() > 1 {
         for (i, photo) in view.photos.iter().enumerate() {
-            let cls = if i == selected { "cust-thumb is-active" } else { "cust-thumb" };
-            let current = if i == selected { r#" aria-current="true""# } else { "" };
+            let cls = if i == selected {
+                "cust-thumb is-active"
+            } else {
+                "cust-thumb"
+            };
+            let current = if i == selected {
+                r#" aria-current="true""#
+            } else {
+                ""
+            };
             let _ = write!(
                 thumbs,
                 r##"<a class="{cls}" href="/customer/product/{id}?photo={i}#gallery"{current} aria-label="Show photo {n} of {total}"><img src="{url}" alt="" width="96" height="72" loading="lazy" decoding="async"></a>"##,
@@ -151,7 +170,12 @@ pub fn render_customer_product_page(view: &ProductPageView<'_>) -> String {
         format!(r##"<div class="cust-thumbs">{thumbs}</div>"##)
     };
     let freshness = photo_freshness(p.photos_updated_at, view.now)
-        .map(|l| format!(r##"<span class="cust-chip cust-chip--inline">{}</span>"##, escape_html(&l)))
+        .map(|l| {
+            format!(
+                r##"<span class="cust-chip cust-chip--inline">{}</span>"##,
+                escape_html(&l)
+            )
+        })
         .unwrap_or_default();
     let stock = if p.available {
         r##"<span class="rider-badge rider-badge--ok">In stock</span>"##
@@ -221,7 +245,10 @@ pub fn render_customer_product_page(view: &ProductPageView<'_>) -> String {
     );
     render_document(
         &format!("{} — {} · Suki Davao", p.name, p.vendor),
-        &format!("Photos and details for {} from {} at Bankerohan Public Market.", p.name, p.vendor),
+        &format!(
+            "Photos and details for {} from {} at Bankerohan Public Market.",
+            p.name, p.vendor
+        ),
         "customer-page",
         &header,
         &main_html,
@@ -331,14 +358,22 @@ pub fn render_customer_portal(view: &CustomerPortalView<'_>) -> String {
     };
 
     let mut cat_pills = String::new();
-    let all_active = if view.category.is_empty() { " is-active" } else { "" };
+    let all_active = if view.category.is_empty() {
+        " is-active"
+    } else {
+        ""
+    };
     let _ = write!(
         cat_pills,
         r##"<a class="pill cust-cat{all_active}" href="/customer?q={q}#market">All</a>"##,
         q = encode_query(view.search),
     );
     for cat in categories {
-        let active = if view.category == cat { " is-active" } else { "" };
+        let active = if view.category == cat {
+            " is-active"
+        } else {
+            ""
+        };
         let _ = write!(
             cat_pills,
             r##"<a class="pill cust-cat{active}" href="/customer?q={q}&amp;cat={c}#market">{label}</a>"##,
@@ -762,10 +797,12 @@ pub fn render_customer_portal(view: &CustomerPortalView<'_>) -> String {
     } else {
         for o in view.orders {
             let short_id: String = o.id.chars().take(8).collect();
-            let selected = view
-                .selected_order
-                .is_some_and(|d| d.order.id == o.id);
-            let cls = if selected { "cust-order is-selected" } else { "cust-order" };
+            let selected = view.selected_order.is_some_and(|d| d.order.id == o.id);
+            let cls = if selected {
+                "cust-order is-selected"
+            } else {
+                "cust-order"
+            };
             let _ = write!(
                 order_cards,
                 r##"<a class="{cls}" href="/customer?order={id}#orders">
@@ -1065,7 +1102,11 @@ mod photo_tests {
                 id: (*id).into(),
                 url: format!("https://cdn.example/images/{id}.jpg"),
                 alt_text: format!("Tuna angle {id}"),
-                caption: if i == 1 { "Packed on ice".into() } else { String::new() },
+                caption: if i == 1 {
+                    "Packed on ice".into()
+                } else {
+                    String::new()
+                },
                 is_cover: i == 0,
                 position: i as i64,
                 captured_at: 1_796_938_920,

@@ -42,7 +42,10 @@ fn field_attrs_and_error(state: &AuthFormState, key: &str) -> (String, String) {
             let id = format!("{key}-err");
             (
                 format!(r#" aria-invalid="true" aria-describedby="{id}""#),
-                format!(r#"<p id="{id}" class="field__error">{}</p>"#, escape_html(err)),
+                format!(
+                    r#"<p id="{id}" class="field__error">{}</p>"#,
+                    escape_html(err)
+                ),
             )
         }
         _ => (String::new(), String::new()),
@@ -89,7 +92,14 @@ fn render_auth_shell(
     </div>
 </footer>"##;
 
-    render_document(page_title, description, "auth-page", &header, &main_html, footer_html)
+    render_document(
+        page_title,
+        description,
+        "auth-page",
+        &header,
+        &main_html,
+        footer_html,
+    )
 }
 
 pub fn render_login_page(state: &AuthFormState) -> String {
@@ -163,7 +173,10 @@ pub fn render_register_page(state: &AuthFormState) -> String {
         ("courier", "Delivery Rider (approval)"),
     ] {
         let sel = if current_role == val { " selected" } else { "" };
-        let _ = write!(role_options, r#"<option value="{val}"{sel}>{label}</option>"#);
+        let _ = write!(
+            role_options,
+            r#"<option value="{val}"{sel}>{label}</option>"#
+        );
     }
 
     let card = format!(
@@ -331,13 +344,17 @@ pub fn render_account_page(session: &SessionAccount) -> String {
     let primary_cta = if session.admin_access || (acc.role == "admin" && acc.status == "active") {
         format!(r##"<a class="btn btn--primary" href="/admin">Open Admin Console {arrow}</a>"##)
     } else if acc.role == "customer" {
-        format!(r##"<a class="btn btn--primary" href="/customer">Open Customer Portal {arrow}</a>"##)
+        format!(
+            r##"<a class="btn btn--primary" href="/customer">Open Customer Portal {arrow}</a>"##
+        )
     } else if acc.role == "vendor" && acc.status == "active" {
         format!(r##"<a class="btn btn--primary" href="/vendor">Open Vendor Stall {arrow}</a>"##)
     } else if acc.role == "courier" && acc.status == "active" {
         format!(r##"<a class="btn btn--primary" href="/rider">Open Rider Dispatch {arrow}</a>"##)
     } else {
-        format!(r##"<a class="btn btn--primary" href="/#calculator">Open morning calculator {arrow}</a>"##)
+        format!(
+            r##"<a class="btn btn--primary" href="/#calculator">Open morning calculator {arrow}</a>"##
+        )
     };
 
     let pending_vendor_note = if acc.role == "vendor" && acc.status != "active" {

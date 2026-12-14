@@ -1,8 +1,4 @@
-use crate::{
-    Api, Page, State,
-    api::delay,
-    orders::davao_date,
-};
+use crate::{Api, Page, State, api::delay, orders::davao_date};
 use dioxus::prelude::*;
 use reqwest::Method;
 use suki_shared::{
@@ -66,9 +62,7 @@ pub fn RiderDashboard(rider_id: String) -> Element {
         .iter()
         .filter(|o| o.is_cod() && o.payment_status == "cod_pending")
         .map(|o| {
-            o.final_goods_centavos
-                .unwrap_or(o.goods_subtotal_centavos)
-                + o.delivery_fee_centavos
+            o.final_goods_centavos.unwrap_or(o.goods_subtotal_centavos) + o.delivery_fee_centavos
         })
         .sum();
     let completed_count = all_orders
@@ -87,10 +81,7 @@ pub fn RiderDashboard(rider_id: String) -> Element {
         .iter()
         .filter(|o| {
             let matches_filter = match filter() {
-                "active" => !matches!(
-                    o.status.as_str(),
-                    "delivered" | "completed" | "canceled"
-                ),
+                "active" => !matches!(o.status.as_str(), "delivered" | "completed" | "canceled"),
                 "pickup" => matches!(
                     o.status.as_str(),
                     "paid" | "confirmed" | "shopping" | "ready_for_delivery"

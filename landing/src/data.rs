@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::time::Instant;
 use suki_shared::{
-    delivery::{weighted_fee, MINIMUM_FEE_CENTAVOS},
+    delivery::{MINIMUM_FEE_CENTAVOS, weighted_fee},
     pricing::{cost, peso},
 };
 
@@ -123,7 +123,12 @@ pub fn get_market_hubs() -> Vec<MarketHub> {
             name: "Bankerohan Produce Bagsakan",
             tag: "Wholesale & Upland Produce Wing",
             description: "Our flagship central bagsakan hall along the Davao River. Direct wholesale drops of Marilog highland cabbage, tomatoes, carrots, and native eggplants.",
-            specialties: &["Marilog Highland Cabbage", "Organic Highland Carrots", "Native Davao Tomatoes", "Davao Eggplant (Talong)"],
+            specialties: &[
+                "Marilog Highland Cabbage",
+                "Organic Highland Carrots",
+                "Native Davao Tomatoes",
+                "Davao Eggplant (Talong)",
+            ],
             operating_hours: "24 Hours (Wholesale Bagsakan: 11:00 PM - 6:00 AM)",
             active_vendors: 68,
             location: "Produce Pavilion, Bankerohan Public Market",
@@ -133,7 +138,12 @@ pub fn get_market_hubs() -> Vec<MarketHub> {
             name: "Bankerohan Wet & Seafood Wing",
             tag: "Dawn Gulf Catch & Ice Dock",
             description: "Fresh morning Davao Gulf tuna steaks, coastal catch, and ice-packed seafood weighed directly at our partner Bankerohan wet market stalls.",
-            specialties: &["Yellowfin Tuna Loins", "Ice-Packed Coastal Fish", "Fresh Cleaned Cuts", "Weighted Stall Packs"],
+            specialties: &[
+                "Yellowfin Tuna Loins",
+                "Ice-Packed Coastal Fish",
+                "Fresh Cleaned Cuts",
+                "Weighted Stall Packs",
+            ],
             operating_hours: "4:00 AM - 7:30 PM (Daily Dawn Weighing)",
             active_vendors: 42,
             location: "Wet Market Wing, Bankerohan Public Market",
@@ -143,7 +153,12 @@ pub fn get_market_hubs() -> Vec<MarketHub> {
             name: "Bankerohan Meat & Fruit Arcade",
             tag: "Native Poultry & Davao Fruits",
             description: "Verified dressed poultry stalls paired with Davao Puyat durian, sweet mangoes, and ripe lakatan bananas consolidated inside Bankerohan.",
-            specialties: &["Fresh Dressed Chicken", "Davao Puyat Durian", "Sweet Davao Mangoes", "Lakatan Prime Bananas"],
+            specialties: &[
+                "Fresh Dressed Chicken",
+                "Davao Puyat Durian",
+                "Sweet Davao Mangoes",
+                "Lakatan Prime Bananas",
+            ],
             operating_hours: "5:00 AM - 8:00 PM (Bankerohan Cold Consolidation)",
             active_vendors: 38,
             location: "Fruit & Meat Annex, Bankerohan Public Market",
@@ -275,33 +290,108 @@ pub fn get_price_index() -> Vec<PriceItem> {
 
 pub fn get_davao_districts() -> Vec<DavaoDistrict> {
     vec![
-        DavaoDistrict { name: "Poblacion (Downtown)", distance_meters: 2_400, distance_km: 2.4, est_minutes: 18, delivery_fee: 85.00 },
-        DavaoDistrict { name: "Bajada / J.P. Laurel", distance_meters: 4_800, distance_km: 4.8, est_minutes: 22, delivery_fee: 85.00 },
-        DavaoDistrict { name: "Lanang / Sasa", distance_meters: 8_200, distance_km: 8.2, est_minutes: 28, delivery_fee: 85.00 },
-        DavaoDistrict { name: "Matina (Crossing & Aplaya)", distance_meters: 5_500, distance_km: 5.5, est_minutes: 25, delivery_fee: 85.00 },
-        DavaoDistrict { name: "Buhangin / Indangan", distance_meters: 9_000, distance_km: 9.0, est_minutes: 32, delivery_fee: 85.50 },
-        DavaoDistrict { name: "Maa / Diversion Road", distance_meters: 6_200, distance_km: 6.2, est_minutes: 26, delivery_fee: 85.00 },
-        DavaoDistrict { name: "Toril Poblacion", distance_meters: 14_500, distance_km: 14.5, est_minutes: 38, delivery_fee: 124.00 },
-        DavaoDistrict { name: "Calinan / Mintal", distance_meters: 19_800, distance_km: 19.8, est_minutes: 45, delivery_fee: 161.10 },
+        DavaoDistrict {
+            name: "Poblacion (Downtown)",
+            distance_meters: 2_400,
+            distance_km: 2.4,
+            est_minutes: 18,
+            delivery_fee: 85.00,
+        },
+        DavaoDistrict {
+            name: "Bajada / J.P. Laurel",
+            distance_meters: 4_800,
+            distance_km: 4.8,
+            est_minutes: 22,
+            delivery_fee: 85.00,
+        },
+        DavaoDistrict {
+            name: "Lanang / Sasa",
+            distance_meters: 8_200,
+            distance_km: 8.2,
+            est_minutes: 28,
+            delivery_fee: 85.00,
+        },
+        DavaoDistrict {
+            name: "Matina (Crossing & Aplaya)",
+            distance_meters: 5_500,
+            distance_km: 5.5,
+            est_minutes: 25,
+            delivery_fee: 85.00,
+        },
+        DavaoDistrict {
+            name: "Buhangin / Indangan",
+            distance_meters: 9_000,
+            distance_km: 9.0,
+            est_minutes: 32,
+            delivery_fee: 85.50,
+        },
+        DavaoDistrict {
+            name: "Maa / Diversion Road",
+            distance_meters: 6_200,
+            distance_km: 6.2,
+            est_minutes: 26,
+            delivery_fee: 85.00,
+        },
+        DavaoDistrict {
+            name: "Toril Poblacion",
+            distance_meters: 14_500,
+            distance_km: 14.5,
+            est_minutes: 38,
+            delivery_fee: 124.00,
+        },
+        DavaoDistrict {
+            name: "Calinan / Mintal",
+            distance_meters: 19_800,
+            distance_km: 19.8,
+            est_minutes: 45,
+            delivery_fee: 161.10,
+        },
     ]
 }
 
 pub fn preset_lines(preset: &str) -> Vec<BasketLine> {
     match preset {
         "fruit" => vec![
-            BasketLine { slug: "durian", qty_milli: 2_000 },
-            BasketLine { slug: "mangoes", qty_milli: 1_500 },
-            BasketLine { slug: "bananas", qty_milli: 2_000 },
+            BasketLine {
+                slug: "durian",
+                qty_milli: 2_000,
+            },
+            BasketLine {
+                slug: "mangoes",
+                qty_milli: 1_500,
+            },
+            BasketLine {
+                slug: "bananas",
+                qty_milli: 2_000,
+            },
         ],
         "greens" => vec![
-            BasketLine { slug: "cabbage", qty_milli: 2_000 },
-            BasketLine { slug: "carrots", qty_milli: 1_500 },
-            BasketLine { slug: "eggplant", qty_milli: 1_500 },
+            BasketLine {
+                slug: "cabbage",
+                qty_milli: 2_000,
+            },
+            BasketLine {
+                slug: "carrots",
+                qty_milli: 1_500,
+            },
+            BasketLine {
+                slug: "eggplant",
+                qty_milli: 1_500,
+            },
         ],
         _ => vec![
-            BasketLine { slug: "tuna", qty_milli: 1_500 },
-            BasketLine { slug: "durian", qty_milli: 2_000 },
-            BasketLine { slug: "cabbage", qty_milli: 1_000 },
+            BasketLine {
+                slug: "tuna",
+                qty_milli: 1_500,
+            },
+            BasketLine {
+                slug: "durian",
+                qty_milli: 2_000,
+            },
+            BasketLine {
+                slug: "cabbage",
+                qty_milli: 1_000,
+            },
         ],
     }
 }

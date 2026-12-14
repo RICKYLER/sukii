@@ -82,9 +82,12 @@ struct GoogleUserInfo {
 
 fn random_b64(bytes_len: usize) -> Result<String> {
     let mut buf = vec![0u8; bytes_len];
-    SystemRandom::new()
-        .fill(&mut buf)
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Entropy source unavailable".into()))?;
+    SystemRandom::new().fill(&mut buf).map_err(|_| {
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Entropy source unavailable".into(),
+        )
+    })?;
     Ok(ENCODING.encode(buf))
 }
 
@@ -98,7 +101,9 @@ fn url_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for b in input.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => {
                 let _ = write!(out, "%{:02X}", b);
             }
@@ -152,8 +157,7 @@ pub async fn google_start(State(s): State<App>) -> Result<Response> {
     );
     headers.insert(
         LOCATION,
-        HeaderValue::from_str(&auth_url)
-            .map_err(|_| ApiError::bad("Invalid Google OAuth URL"))?,
+        HeaderValue::from_str(&auth_url).map_err(|_| ApiError::bad("Invalid Google OAuth URL"))?,
     );
     Ok((StatusCode::FOUND, headers).into_response())
 }
@@ -224,7 +228,12 @@ pub async fn google_callback(
         .body(form_body)
         .send()
         .await
-        .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "Unable to reach Google OAuth".into()))?;
+        .map_err(|_| {
+            ApiError(
+                StatusCode::BAD_GATEWAY,
+                "Unable to reach Google OAuth".into(),
+            )
+        })?;
 
     if !token_resp.status().is_success() {
         return Ok(redirect_with_error(
@@ -233,10 +242,12 @@ pub async fn google_callback(
         ));
     }
 
-    let tokens: GoogleTokenResponse = token_resp
-        .json()
-        .await
-        .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "Invalid Google token payload".into()))?;
+    let tokens: GoogleTokenResponse = token_resp.json().await.map_err(|_| {
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            "Invalid Google token payload".into(),
+        )
+    })?;
 
     let userinfo_resp = s
         .client
@@ -244,7 +255,12 @@ pub async fn google_callback(
         .bearer_auth(&tokens.access_token)
         .send()
         .await
-        .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "Unable to verify Google profile".into()))?;
+        .map_err(|_| {
+            ApiError(
+                StatusCode::BAD_GATEWAY,
+                "Unable to verify Google profile".into(),
+            )
+        })?;
 
     if !userinfo_resp.status().is_success() {
         return Ok(redirect_with_error(
@@ -253,10 +269,12 @@ pub async fn google_callback(
         ));
     }
 
-    let info: GoogleUserInfo = userinfo_resp
-        .json()
-        .await
-        .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "Invalid Google userinfo JSON".into()))?;
+    let info: GoogleUserInfo = userinfo_resp.json().await.map_err(|_| {
+        ApiError(
+            StatusCode::BAD_GATEWAY,
+            "Invalid Google userinfo JSON".into(),
+        )
+    })?;
 
     if !info.email_verified {
         return Ok(redirect_with_error(
@@ -274,12 +292,11 @@ pub async fn google_callback(
         .unwrap_or("Suki Customer");
 
     let mut tx = s.db.begin().await?;
-    let by_sub: Option<(String, String, String, String)> = sqlx::query_as(
-        "SELECT id,status,role,email FROM users WHERE google_sub=? FOR UPDATE",
-    )
-    .bind(&info.sub)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let by_sub: Option<(String, String, String, String)> =
+        sqlx::query_as("SELECT id,status,role,email FROM users WHERE google_sub=? FOR UPDATE")
+            .bind(&info.sub)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let uid = if let Some((id, status, role, stored_email)) = by_sub {
         crate::auth::check_account_status(&status)?;
