@@ -3851,6 +3851,9 @@ async fn handle_calculate_quote(
     }
 
     let quote = data::compute_quote(Some(&payload.district), "custom", &lines);
+    if !quote.quote_available {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
 
     Ok(Json(QuoteResponse {
         district: quote.district.name.to_string(),
@@ -3933,6 +3936,26 @@ mod tests {
             .ok()
             .and_then(|request| request.headers().get("x-real-ip").cloned());
         assert!(forwarded.is_none());
+    }
+
+    #[tokio::test]
+    async fn oversized_api_quote_returns_unprocessable_entity() {
+        let response = handle_calculate_quote(Json(QuoteRequest {
+            district: "Davao City".into(),
+            items: vec![
+                QuoteItem {
+                    name: "Tuna".into(),
+                    qty: 60.0,
+                },
+                QuoteItem {
+                    name: "Cabbage".into(),
+                    qty: 60.0,
+                },
+            ],
+        }))
+        .await;
+
+        assert_eq!(response.err(), Some(StatusCode::UNPROCESSABLE_ENTITY));
     }
 
     #[tokio::test]
