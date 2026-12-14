@@ -753,8 +753,7 @@ pub fn render_vendor_portal(view: &VendorPortalView<'_>) -> String {
                 "Weight adjusted — please check",
             ],
             hidden_fields: &[],
-            use_js_fill_chips: false,
-        })
+            })
     } else {
         String::new()
     };
