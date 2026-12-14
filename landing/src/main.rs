@@ -10,7 +10,7 @@ mod vendor_ui;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Form, Multipart, OriginalUri, Path, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Form, Multipart, OriginalUri, Path, Query, Request, State},
     http::{
         HeaderMap, HeaderValue, Method, StatusCode,
         header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE},
@@ -20,8 +20,8 @@ use axum::{
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
-use std::net::SocketAddr;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -77,16 +77,51 @@ pub struct CachedSession {
     pub cached_at: Instant,
 }
 
+tokio::task_local! {
+    static VISITOR_IP: IpAddr;
+}
+
+#[derive(Clone)]
+pub struct LandingClient {
+    inner: reqwest::Client,
+}
+
+impl LandingClient {
+    fn new(inner: reqwest::Client) -> Self {
+        Self { inner }
+    }
+
+    fn with_visitor_ip(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match VISITOR_IP.try_with(|ip| ip.to_string()) {
+            Ok(ip) => request.header("x-real-ip", ip),
+            Err(_) => request,
+        }
+    }
+
+    pub fn get(&self, url: String) -> reqwest::RequestBuilder {
+        self.with_visitor_ip(self.inner.get(url))
+    }
+
+    pub fn post(&self, url: String) -> reqwest::RequestBuilder {
+        self.with_visitor_ip(self.inner.post(url))
+    }
+
+    pub fn request(&self, method: reqwest::Method, url: String) -> reqwest::RequestBuilder {
+        self.with_visitor_ip(self.inner.request(method, url))
+    }
+}
+
 #[derive(Clone)]
 pub struct LandingState {
     pub api_base: String,
     pub app_origin: String,
-    pub client: reqwest::Client,
+    pub client: LandingClient,
     pub session_cache: Arc<tokio::sync::RwLock<HashMap<String, CachedSession>>>,
+    trusted_proxies: HashSet<IpAddr>,
 }
 
 impl LandingState {
-    pub fn from_env() -> Result<Self, reqwest::Error> {
+    pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
         let api_base = std::env::var("SUKI_API_URL")
             .ok()
             .map(|v| v.trim().trim_end_matches('/').to_string())
@@ -97,6 +132,8 @@ impl LandingState {
             .map(|v| v.trim().trim_end_matches('/').to_string())
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "http://localhost:3000".into());
+        let proxy_value = std::env::var("LANDING_TRUSTED_PROXY_IPS").unwrap_or_default();
+        let trusted_proxies = parse_trusted_proxy_ips(&proxy_value)?;
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
@@ -104,10 +141,45 @@ impl LandingState {
         Ok(Self {
             api_base,
             app_origin,
-            client,
+            client: LandingClient::new(client),
             session_cache: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
+            trusted_proxies,
         })
     }
+
+    fn client_ip(&self, peer: SocketAddr, headers: &HeaderMap) -> Result<IpAddr, StatusCode> {
+        let peer_ip = peer.ip();
+        if !self.trusted_proxies.contains(&peer_ip) {
+            return Ok(peer_ip);
+        }
+
+        let mut values = headers.get_all("x-real-ip").iter();
+        let value = values
+            .next()
+            .and_then(|header| header.to_str().ok())
+            .and_then(|value| value.parse::<IpAddr>().ok())
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        if values.next().is_some() {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        Ok(value)
+    }
+}
+
+fn parse_trusted_proxy_ips(value: &str) -> Result<HashSet<IpAddr>, std::io::Error> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            entry.parse::<IpAddr>().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "LANDING_TRUSTED_PROXY_IPS must contain comma-separated IP addresses",
+                )
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -384,7 +456,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
     Ok(())
 }
 
@@ -538,7 +610,18 @@ async fn enforce_same_origin(
         }
     }
 
-    next.run(request).await
+    let visitor_ip = match request.extensions().get::<ConnectInfo<SocketAddr>>() {
+        Some(peer) => match state.client_ip(peer.0, request.headers()) {
+            Ok(ip) => Some(ip),
+            Err(status) => return status.into_response(),
+        },
+        None => None,
+    };
+
+    match visitor_ip {
+        Some(ip) => VISITOR_IP.scope(ip, next.run(request)).await,
+        None => next.run(request).await,
+    }
 }
 
 async fn handle_index(Query(q): Query<PageQuery>) -> impl IntoResponse {
@@ -3792,8 +3875,9 @@ mod tests {
         LandingState {
             api_base: "http://127.0.0.1:1".into(),
             app_origin: "http://localhost:3000".into(),
-            client: reqwest::Client::new(),
+            client: LandingClient::new(reqwest::Client::new()),
             session_cache: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
+            trusted_proxies: HashSet::new(),
         }
     }
 
