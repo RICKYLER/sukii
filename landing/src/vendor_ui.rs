@@ -481,6 +481,7 @@ pub fn render_vendor_portal(view: &VendorPortalView<'_>) -> String {
                     </div>
                 </article>"##,
                 photo_html = photo_html,
+                name = escape_html(&product.name),
                 category = escape_html(&product.category),
                 price_peso = escape_html(&peso(product.price_centavos)),
                 unit = escape_html(&product.unit),
