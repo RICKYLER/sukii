@@ -15,8 +15,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "admin@suki.davao".into())
         .trim()
         .to_lowercase();
-    let password =
-        std::env::var("SEED_ADMIN_PASSWORD").unwrap_or_else(|_| "SukiAdmin2026!Davao".into());
+    let password = std::env::var("SEED_ADMIN_PASSWORD")?;
+    if password.is_empty() {
+        return Err("SEED_ADMIN_PASSWORD must not be empty".into());
+    }
     let name = std::env::var("SEED_ADMIN_NAME").unwrap_or_else(|_| "Suki Administrator".into());
     let phone = std::env::var("SEED_ADMIN_PHONE").unwrap_or_else(|_| "+639170000001".into());
 
@@ -36,13 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     sqlx::query(
         "INSERT INTO users (id, name, email, phone, password_hash, role, status, created_at) \
-         VALUES (?, ?, ?, ?, ?, 'admin', 'active', ?) \
-         ON DUPLICATE KEY UPDATE \
-         name = VALUES(name), \
-         phone = VALUES(phone), \
-         password_hash = VALUES(password_hash), \
-         role = 'admin', \
-         status = 'active'",
+         VALUES (?, ?, ?, ?, ?, 'admin', 'active', ?)",
     )
     .bind(&id)
     .bind(&name)
@@ -61,7 +57,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Seeded active admin account:");
     println!("  Email:    {email}");
-    println!("  Password: {password}");
     println!("  Role:     admin");
     println!("  Status:   active");
     if !in_allowlist {
