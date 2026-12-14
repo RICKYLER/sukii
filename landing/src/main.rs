@@ -4007,11 +4007,15 @@ mod tests {
             items: vec![
                 QuoteItem {
                     name: "Yellowfin Tuna Steak".into(),
-                    qty: 60.0,
+                    qty: 40.0,
                 },
                 QuoteItem {
                     name: "Highland Fresh Cabbage".into(),
-                    qty: 60.0,
+                    qty: 40.0,
+                },
+                QuoteItem {
+                    name: "Davao Puyat Durian".into(),
+                    qty: 40.0,
                 },
             ],
         }))
