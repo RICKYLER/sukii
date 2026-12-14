@@ -15,8 +15,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pool = MySqlPool::connect(&database_url).await?;
 
     let email = std::env::var("SEED_RIDER_EMAIL").unwrap_or_else(|_| "rider@suki.davao".into());
-    let password =
-        std::env::var("SEED_RIDER_PASSWORD").unwrap_or_else(|_| "SukiRider2026!".into());
+    let password = std::env::var("SEED_RIDER_PASSWORD")?;
+    if password.is_empty() {
+        return Err("SEED_RIDER_PASSWORD must not be empty".into());
+    }
     let name = std::env::var("SEED_RIDER_NAME").unwrap_or_else(|_| "Juan Rider".into());
     let phone = std::env::var("SEED_RIDER_PHONE").unwrap_or_else(|_| "+639171234567".into());
 
@@ -36,13 +38,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     sqlx::query(
         "INSERT INTO users (id, name, email, phone, password_hash, role, status, created_at) \
-         VALUES (?, ?, ?, ?, ?, 'courier', 'active', ?) \
-         ON DUPLICATE KEY UPDATE \
-         name = VALUES(name), \
-         phone = VALUES(phone), \
-         password_hash = VALUES(password_hash), \
-         role = 'courier', \
-         status = 'active'",
+         VALUES (?, ?, ?, ?, ?, 'courier', 'active', ?)",
     )
     .bind(&id)
     .bind(&name)
@@ -55,7 +51,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Seeded active delivery rider account:");
     println!("  Email:    {email}");
-    println!("  Password: {password}");
     println!("  Role:     courier");
     println!("  Status:   active");
     Ok(())
