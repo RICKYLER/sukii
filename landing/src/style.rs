@@ -1456,6 +1456,7 @@ footer.closing > .wrap {
   background: var(--surface);
 }
 .cust-gallery__main img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; }
+.cust-gallery__no-photo { aspect-ratio: 4 / 3; }
 .cust-thumbs { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .cust-thumb {
   display: block;
@@ -1475,6 +1476,18 @@ footer.closing > .wrap {
   .cust-thumb { width: 64px; height: 48px; }
 }
 .cust-product__media { height: 156px; background: var(--surface); overflow: hidden; }
+.cust-product__no-photo,
+.cust-gallery__no-photo {
+  display: grid;
+  width: 100%;
+  min-height: 100%;
+  place-items: center;
+  padding: var(--s-3);
+  color: var(--muted);
+  background: var(--surface);
+  font-size: var(--t-small);
+  text-align: center;
+}
 .cust-product__media img {
   width: 100%;
   height: 100%;
