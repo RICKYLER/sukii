@@ -1,44 +1,65 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$DIR"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
 
-export ANDROID_HOME="${ANDROID_HOME:-/home/rickyler321/android-sdk}"
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-/home/rickyler321/android-sdk/ndk/27.2.12479018}"
-export NDK_HOME="${NDK_HOME:-/home/rickyler321/android-sdk/ndk/27.2.12479018}"
-export PATH="/home/rickyler321/.local/bin:$ANDROID_HOME/platform-tools:$PATH"
+if [[ -z "${ANDROID_HOME:-}" ]]; then
+    if [[ -d "$HOME/Library/Android/sdk" ]]; then
+        ANDROID_HOME="$HOME/Library/Android/sdk"
+    else
+        ANDROID_HOME="${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}"
+    fi
+fi
+export ANDROID_HOME
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+export PATH="$HOME/.cargo/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 
-echo "📱 Checking Android Emulator..."
-DEVICE=$(adb devices 2>/dev/null | grep -E "emulator-[0-9]+" | head -n1 | awk '{print $1}' | tr -d '\r')
+if [[ ! -d "$ANDROID_HOME" ]]; then
+    echo "Android SDK not found. Set ANDROID_HOME to your SDK directory." >&2
+    exit 1
+fi
 
-if [ -z "$DEVICE" ]; then
-    AVD=$(emulator -list-avds 2>/dev/null | head -n1 | tr -d '\r')
-    if [ -z "$AVD" ]; then
-        echo "❌ No Android Virtual Device (AVD) found."
-        echo "Please create an emulator in Android Studio Device Manager first."
+if [[ -z "${ANDROID_NDK_HOME:-${NDK_HOME:-}}" && -d "$ANDROID_HOME/ndk" ]]; then
+    ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
+fi
+if [[ -z "${ANDROID_NDK_HOME:-${NDK_HOME:-}}" ]]; then
+    "$ROOT/scripts/setup-ndk.sh"
+    ANDROID_NDK_HOME="$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
+fi
+if [[ -z "$ANDROID_NDK_HOME" ]]; then
+    echo "Android NDK was not found under $ANDROID_HOME/ndk." >&2
+    exit 1
+fi
+export ANDROID_NDK_HOME
+export NDK_HOME="$ANDROID_NDK_HOME"
+
+if ! command -v adb >/dev/null 2>&1; then
+    echo "adb is missing. Install Android platform-tools through sdkmanager." >&2
+    exit 1
+fi
+
+DEVICE="$(adb devices | awk '$2 == "device" && $1 ~ /^emulator-/ { print $1; exit }')"
+if [[ -z "$DEVICE" ]]; then
+    if ! command -v emulator >/dev/null 2>&1; then
+        echo "No running emulator and Android emulator is not installed." >&2
         exit 1
     fi
-    echo "🚀 Starting emulator with clean Cold Boot (no corrupted snapshot): $AVD..."
+    AVD="$(emulator -list-avds | head -n 1)"
+    if [[ -z "$AVD" ]]; then
+        echo "No Android Virtual Device found. Create one with the Android SDK tools." >&2
+        exit 1
+    fi
     emulator -avd "$AVD" -no-snapshot-load &
-    EMU_PID=$!
-    
-    echo "⏳ Waiting for emulator to boot up..."
-    until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+    until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
         sleep 2
     done
-    echo "✅ Emulator is ready!"
 fi
 
-echo "📦 Running Suki Dioxus Mobile App on Android..."
-if [ ! -d "$ANDROID_NDK_HOME" ]; then
-    echo "⚙️ Setting up Android NDK first..."
-    "$DIR/scripts/setup-ndk.sh"
+cd "$ROOT/crates/suki-mobile"
+if ! command -v dx >/dev/null 2>&1; then
+    echo "Dioxus CLI is missing. Install it with: cargo install dioxus-cli --version 0.7.10 --locked" >&2
+    exit 1
 fi
-cd "$DIR/crates/suki-mobile"
-if command -v dx &> /dev/null; then
-    dx serve --platform android --features mobile
-else
-    echo "ℹ️ Dioxus CLI (dx) is not yet installed."
-    echo "To install: cargo install dioxus-cli --version 0.7.10 --locked"
-fi
+
+dx serve --platform android --features mobile
