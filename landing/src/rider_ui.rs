@@ -1081,8 +1081,11 @@ mod tests {
         });
         assert!(html.contains("Cash on delivery handoff"));
         assert!(html.contains("Report delivery coordinates"));
+        assert!(html.contains("Manual location"));
         assert!(html.contains("Get directions"));
-        assert!(html.contains("[7.06100,125.59500]"));
+        assert!(html.contains("osm-route-svg"));
+        assert!(html.contains("Rider last reported position"));
+        assert!(!html.contains("<script"));
         assert!(html.contains("Next: Collect COD &amp; mark delivered"));
         assert!(html.contains("Location updated."));
         assert!(html.contains("aria-label=\"Order progress\""));
@@ -1090,7 +1093,7 @@ mod tests {
         assert!(html.contains("rider-actionbar"));
         assert!(html.contains("name=\"amount_pesos\" value=\"405.00\""));
         assert!(html.contains("Collect ₱405.00 cash"));
-        assert!(html.contains("At Bankerohan market now"));
+        assert!(!html.contains("At Bankerohan market now"));
     }
 
     #[test]
