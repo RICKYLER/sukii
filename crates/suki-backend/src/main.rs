@@ -101,6 +101,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !secure_cookies && !origin.starts_with("http://localhost:") {
         return Err("Insecure cookies are allowed only for localhost development".into());
     }
+    if !cfg!(debug_assertions) && std::env::var_os("TRUSTED_PROXY_IPS").is_none() {
+        return Err(
+            "TRUSTED_PROXY_IPS must be explicitly set in production; use an empty value for direct connections"
+                .into(),
+        );
+    }
     let s = Arc::new(AppState {
         db,
         rate_limits: Arc::new(suki_api::limits::RateLimits::from_env().map_err(
