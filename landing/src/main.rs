@@ -1189,7 +1189,11 @@ fn forward_oauth_redirect(response: reqwest::Response) -> Response {
     };
     headers.insert(LOCATION, location.clone());
     for cookie in response.headers().get_all(SET_COOKIE) {
-        headers.append(SET_COOKIE, cookie.clone());
+        if let Ok(raw) = cookie.to_str()
+            && let Ok(value) = HeaderValue::from_str(&rewrite_auth_set_cookie(raw))
+        {
+            headers.append(SET_COOKIE, value);
+        }
     }
 
     (status, headers).into_response()
@@ -2438,7 +2442,7 @@ async fn handle_rider_location(
     rider_api_proxy(
         &s,
         &headers,
-        reqwest::Method::POST,
+        reqwest::Method::PUT,
         format!("/api/orders/{order_id}/location"),
         &order_id,
         form.filter.as_deref(),
