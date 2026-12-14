@@ -36,7 +36,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|_| "Protected data migration or key validation failed")?;
     suki_api::auth::bootstrap(&db, &admin_emails).await?;
-    let origin = std::env::var("APP_ORIGIN").unwrap_or_else(|_| "http://localhost:8080".into());
+    let origin = std::env::var("APP_ORIGIN").unwrap_or_else(|_| "http://localhost:3000".into());
     let secure_cookies = std::env::var("COOKIE_SECURE")
         .map(|s| s != "false")
         .unwrap_or(true);
