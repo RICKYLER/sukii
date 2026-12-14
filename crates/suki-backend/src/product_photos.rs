@@ -104,6 +104,11 @@ pub(crate) async fn sync(
             .bind(product_id)
             .execute(&mut **tx)
             .await?;
+    } else {
+        sqlx::query("UPDATE products SET image='', image_url=NULL WHERE id=?")
+            .bind(product_id)
+            .execute(&mut **tx)
+            .await?;
     }
     Ok(())
 }
@@ -311,15 +316,6 @@ pub async fn remove(
     u.require(&["vendor"])?;
     let mut tx = s.db.begin().await?;
     lock_own_product(&mut tx, &u, pid).await?;
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM product_photos WHERE product_id=? AND status='visible'",
-    )
-    .bind(pid)
-    .fetch_one(&mut *tx)
-    .await?;
-    if count <= 1 {
-        return Err(ApiError::bad("Keep at least one photo on the product"));
-    }
     let deleted = sqlx::query("DELETE FROM product_photos WHERE id=? AND product_id=?")
         .bind(&photo_id)
         .bind(pid)
