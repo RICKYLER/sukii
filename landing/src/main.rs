@@ -9,11 +9,12 @@ mod templates;
 mod vendor_ui;
 
 use axum::{
-    extract::{DefaultBodyLimit, Form, Multipart, Path, Query, State},
+    extract::{DefaultBodyLimit, Form, Multipart, Path, Query, Request, State},
     http::{
-        HeaderMap, HeaderValue, StatusCode,
-        header::{COOKIE, LOCATION, SET_COOKIE},
+        HeaderMap, HeaderValue, Method, StatusCode,
+        header::{COOKIE, LOCATION, ORIGIN, SET_COOKIE},
     },
+    middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
     Json, Router,
@@ -386,6 +387,7 @@ async fn main() {
 }
 
 pub fn app_router(assets_dir: PathBuf, state: LandingState) -> Router {
+    let origin_state = state.clone();
     Router::new()
         .route("/", get(handle_index))
         .route("/login", get(handle_login_page).post(handle_login_submit))
@@ -498,8 +500,33 @@ pub fn app_router(assets_dir: PathBuf, state: LandingState) -> Router {
                 )),
         )
         .with_state(state)
+        .layer(middleware::from_fn_with_state(
+            origin_state,
+            enforce_same_origin,
+        ))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
+}
+
+async fn enforce_same_origin(
+    State(state): State<LandingState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if matches!(
+        *request.method(),
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        let origin = request
+            .headers()
+            .get(ORIGIN)
+            .and_then(|value| value.to_str().ok());
+        if origin != Some(state.app_origin.as_str()) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
+
+    next.run(request).await
 }
 
 async fn handle_index(Query(q): Query<PageQuery>) -> impl IntoResponse {
