@@ -25,7 +25,7 @@ jobs:
     env:
       SUKI_API_URL: https://suki.example.invalid
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install pinned Rust toolchain
         run: rustup show
       - name: Install Java
@@ -73,7 +73,7 @@ jobs:
           cp "${apks[0]}" dist/suki-unsigned.apk
           sha256sum dist/suki-unsigned.apk > dist/SHA256SUMS
       - name: Upload unsigned APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: suki-android-unsigned-${{ github.sha }}
           path: dist/

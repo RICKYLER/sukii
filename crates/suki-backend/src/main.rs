@@ -8,6 +8,7 @@ fn validate_app_origin(
     let origin = match value {
         Some(value) => value,
         None if !production => "http://localhost:3000".into(),
+        None if !production => "http://localhost:8080".into(),
         None => return Err("APP_ORIGIN must be explicitly configured in production"),
     };
     let parsed = reqwest::Url::parse(&origin).map_err(|_| "APP_ORIGIN must be a valid URL")?;
@@ -41,6 +42,7 @@ fn validate_cookie_security(
         None => Ok(true),
     }
 }
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
@@ -152,6 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
+mod deployment_tests {
     use super::{validate_app_origin, validate_cookie_security};
 
     #[test]
