@@ -13,6 +13,7 @@ if [[ -z "${ANDROID_HOME:-}" ]]; then
 fi
 export ANDROID_HOME
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${NDK_HOME:-}}"
 export PATH="$HOME/.cargo/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 
 if [[ ! -d "$ANDROID_HOME" ]]; then
