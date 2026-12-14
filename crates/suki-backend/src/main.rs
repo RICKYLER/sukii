@@ -138,3 +138,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_origin_requires_https_outside_local_development() {
+        assert_eq!(
+            normalize_app_origin("https://suki.example/", false)
+                .ok()
+                .as_deref(),
+            Some("https://suki.example")
+        );
+        assert_eq!(
+            normalize_app_origin("http://localhost:3000", true)
+                .ok()
+                .as_deref(),
+            Some("http://localhost:3000")
+        );
+        assert!(normalize_app_origin("http://suki.example", false).is_err());
+        assert!(normalize_app_origin("http://localhost:3000", false).is_err());
+        assert!(normalize_app_origin("https://suki.example/api", false).is_err());
+    }
+}
