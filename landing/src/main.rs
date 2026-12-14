@@ -4006,11 +4006,11 @@ mod tests {
             district: "Davao City".into(),
             items: vec![
                 QuoteItem {
-                    name: "Tuna".into(),
+                    name: "Yellowfin Tuna Steak".into(),
                     qty: 60.0,
                 },
                 QuoteItem {
-                    name: "Cabbage".into(),
+                    name: "Highland Fresh Cabbage".into(),
                     qty: 60.0,
                 },
             ],
