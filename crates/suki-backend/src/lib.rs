@@ -154,7 +154,7 @@ async fn safety(
     next: Next,
 ) -> Response {
     let origin_str = headers.get("origin").and_then(|v| v.to_str().ok());
-    let is_allowed_origin = origin_str.map_or(true, |o| {
+    let is_allowed_origin = origin_str.is_none_or(|o| {
         o == s.origin
             || o == "https://localhost"
             || o == "http://localhost"
@@ -170,22 +170,22 @@ async fn safety(
             .status(StatusCode::NO_CONTENT)
             .body(axum::body::Body::empty())
             .unwrap();
-        if let Some(o) = origin_str {
-            if let Ok(val) = o.parse() {
-                res.headers_mut().insert("access-control-allow-origin", val);
-                res.headers_mut()
-                    .insert("access-control-allow-credentials", "true".parse().unwrap());
-                res.headers_mut().insert(
-                    "access-control-allow-methods",
-                    "GET, POST, PUT, PATCH, DELETE, OPTIONS".parse().unwrap(),
-                );
-                res.headers_mut().insert(
-                    "access-control-allow-headers",
-                    "Content-Type, X-Suki-Request, Authorization"
-                        .parse()
-                        .unwrap(),
-                );
-            }
+        if let Some(o) = origin_str
+            && let Ok(val) = o.parse()
+        {
+            res.headers_mut().insert("access-control-allow-origin", val);
+            res.headers_mut()
+                .insert("access-control-allow-credentials", "true".parse().unwrap());
+            res.headers_mut().insert(
+                "access-control-allow-methods",
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS".parse().unwrap(),
+            );
+            res.headers_mut().insert(
+                "access-control-allow-headers",
+                "Content-Type, X-Suki-Request, Authorization"
+                    .parse()
+                    .unwrap(),
+            );
         }
         return res;
     }
