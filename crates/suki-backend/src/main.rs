@@ -1,5 +1,43 @@
 use std::sync::Arc;
 use suki_api::{AppState, router};
+
+fn normalize_app_origin(
+    value: &str,
+    allow_local_http: bool,
+) -> Result<String, std::io::Error> {
+    let url = reqwest::Url::parse(value.trim()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "APP_ORIGIN must be a valid absolute origin",
+        )
+    })?;
+    let host = url.host_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "APP_ORIGIN must include a host",
+        )
+    })?;
+    let local_http = url.scheme() == "http"
+        && matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    if url.scheme() != "https" && !(allow_local_http && local_http) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "APP_ORIGIN must use HTTPS outside local debug builds",
+        ));
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "APP_ORIGIN must contain only an origin, without credentials, path, query, or fragment",
+        ));
+    }
+    Ok(url.origin().ascii_serialization())
+}
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
@@ -36,7 +74,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|_| "Protected data migration or key validation failed")?;
     suki_api::auth::bootstrap(&db, &admin_emails).await?;
-    let origin = std::env::var("APP_ORIGIN").unwrap_or_else(|_| "http://localhost:3000".into());
+    let origin = match std::env::var("APP_ORIGIN") {
+        Ok(value) => normalize_app_origin(&value, cfg!(debug_assertions))?,
+        Err(std::env::VarError::NotPresent) if cfg!(debug_assertions) => {
+            "http://localhost:3000".into()
+        }
+        Err(std::env::VarError::NotPresent) => {
+            return Err("APP_ORIGIN is required for production API deployments".into());
+        }
+        Err(error) => return Err(error.into()),
+    };
     let secure_cookies = std::env::var("COOKIE_SECURE")
         .map(|s| s != "false")
         .unwrap_or(true);
