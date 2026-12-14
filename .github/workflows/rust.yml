@@ -42,8 +42,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Enforce Rust-only source tree
+        shell: bash
         run: |
-          if git ls-files | grep -E '\\.(js|mjs|cjs|jsx|ts|tsx)
+          script_files="$(git ls-files '*.js' '*.mjs' '*.cjs' '*.jsx' '*.ts' '*.tsx')"
+          if [[ -n "$script_files" ]]; then
+            printf '%s\n' "$script_files"
+            echo "JavaScript and TypeScript files are not allowed in SUKI." >&2
+            exit 1
+          fi
       - name: Required check — formatting
         run: cargo fmt --all -- --check
       - name: Required check — workspace compilation
