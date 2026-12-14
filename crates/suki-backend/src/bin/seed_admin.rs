@@ -7,8 +7,7 @@ use uuid::Uuid;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
-    let database_url =
-        std::env::var("DATABASE_URL").expect("DATABASE_URL must be set in environment or .env");
+    let database_url = std::env::var("DATABASE_URL")?;
     let pool = MySqlPool::connect(&database_url).await?;
 
     let email = std::env::var("SEED_ADMIN_EMAIL")
@@ -22,12 +21,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let name = std::env::var("SEED_ADMIN_NAME").unwrap_or_else(|_| "Suki Administrator".into());
     let phone = std::env::var("SEED_ADMIN_PHONE").unwrap_or_else(|_| "+639170000001".into());
 
-    let params = Params::new(ARGON2_MEMORY_KIB, ARGON2_ITERATIONS, ARGON2_LANES, None)
-        .expect("valid argon2 params");
+    let params = Params::new(ARGON2_MEMORY_KIB, ARGON2_ITERATIONS, ARGON2_LANES, None)?;
     let hasher = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let password_hash = hasher
-        .hash_password(password.as_bytes())
-        .expect("password hashing must succeed")
+        .hash_password(password.as_bytes())?
         .to_string();
 
     let now = SystemTime::now()
