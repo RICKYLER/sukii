@@ -77,140 +77,76 @@ fn render_tile_grid(center: (f64, f64), zoom: i32) -> String {
     tiles_html
 }
 
+fn point_offset(center: (f64, f64), point: (f64, f64), zoom: i32) -> (f64, f64) {
+    (
+        (lng_to_tile_x(point.1, zoom) - lng_to_tile_x(center.1, zoom)) * TILE_PX,
+        (lat_to_tile_y(point.0, zoom) - lat_to_tile_y(center.0, zoom)) * TILE_PX,
+    )
+}
+
 pub fn render_osm_route_map(
     pickup: (f64, f64),
     destination: (f64, f64),
     rider: Option<(f64, f64)>,
-    live_order_id: Option<&str>,
+    _live_order_id: Option<&str>,
 ) -> String {
-    let points: Vec<(f64, f64)> = match rider {
-        Some(pos) => vec![pickup, destination, pos],
+    let points = match rider {
+        Some(position) => vec![pickup, destination, position],
         None => vec![pickup, destination],
     };
     let (center, zoom) = fit_view(&points);
     let tiles_html = render_tile_grid(center, zoom);
 
-    let rider_js = match rider {
-        Some((rlat, rlng)) => format!("[{rlat:.5},{rlng:.5}]"),
-        None => "null".to_string(),
-    };
-    let poll_url_js = match live_order_id {
-        Some(id) => format!("\"/rider/orders/{id}/location\""),
-        None => "null".to_string(),
+    let (pickup_dx, pickup_dy) = point_offset(center, pickup, zoom);
+    let (destination_dx, destination_dy) = point_offset(center, destination, zoom);
+    let pickup_left = css_offset(pickup_dx);
+    let pickup_top = css_offset(pickup_dy);
+    let destination_left = css_offset(destination_dx);
+    let destination_top = css_offset(destination_dy);
+    let route_path = format!(
+        "M {:.2} {:.2} L {:.2} {:.2}",
+        640.0 + pickup_dx,
+        384.0 + pickup_dy,
+        640.0 + destination_dx,
+        384.0 + destination_dy,
+    );
+    let rider_marker = rider
+        .map(|position| {
+            let (dx, dy) = point_offset(center, position, zoom);
+            format!(
+                r##"<span class="osm-pin" style="left:{left};top:{top};background:#18785d" title="Rider last reported position"></span>"##,
+                left = css_offset(dx),
+                top = css_offset(dy),
+            )
+        })
+        .unwrap_or_default();
+    let rider_label = if rider.is_some() {
+        "Rider (last reported position)"
+    } else {
+        "Rider location unavailable"
     };
 
     format!(
-        r##"<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-<div class="osm-map-wrap">
+        r##"<div class="osm-map-wrap">
     <div class="osm-status-bar">
-        <span id="osm-route-summary" class="t-small">Calculating Davao street route…</span>
-        <button type="button" id="osm-recenter-btn" class="btn btn--secondary osm-recenter-btn">Recenter route</button>
+        <span class="t-small">Approximate direct route; this map does not provide turn-by-turn navigation.</span>
     </div>
-    <div id="osm-live-route" class="osm-map osm-map--live" role="application" aria-label="Live OpenStreetMap street route from Bankerohan Public Market">
+    <div id="osm-live-route" class="osm-map osm-map--live" role="img" aria-label="Approximate route from Bankerohan Public Market to customer delivery address">
         <div class="osm-tiles" aria-hidden="true">{tiles_html}</div>
+        <svg class="osm-route-svg" viewBox="0 0 1280 768" aria-hidden="true">
+            <path d="{route_path}" fill="none" stroke="#0d7480" stroke-width="5" stroke-linecap="round" stroke-dasharray="8 6"></path>
+        </svg>
+        <span class="osm-pin" style="left:{pickup_left};top:{pickup_top};background:#c78028" title="Bankerohan Public Market pickup"></span>
+        <span class="osm-pin" style="left:{destination_left};top:{destination_top};background:#d44750" title="Customer delivery address"></span>
+        {rider_marker}
     </div>
     <div class="osm-legend">
         <span><i style="background:#c78028"></i> Pickup (Bankerohan)</span>
         <span><i style="background:#d44750"></i> Customer</span>
-        <span><i style="background:#18785d"></i> Rider (Live)</span>
-        <span class="osm-attr">Map tiles by OpenStreetMap · Routing by OSRM</span>
+        <span><i style="background:#18785d"></i> {rider_label}</span>
+        <a class="osm-attr" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
     </div>
-</div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-<script>
-(function(){{
-  var el = document.getElementById('osm-live-route');
-  var summary = document.getElementById('osm-route-summary');
-  var recenterBtn = document.getElementById('osm-recenter-btn');
-  if(!el || typeof L === 'undefined') return;
-  el.innerHTML = '';
-
-  var pickup = [{plat:.5}, {plng:.5}];
-  var dest = [{dlat:.5}, {dlng:.5}];
-  var rider = {rider_js};
-  var pollUrl = {poll_url_js};
-
-  var map = L.map(el, {{ zoomControl: true, scrollWheelZoom: true }}).setView([{clat:.5}, {clng:.5}], {zoom});
-  L.tileLayer('https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{
-    maxZoom: 19,
-    attribution: '&copy; OpenStreetMap contributors'
-  }}).addTo(map);
-
-  function pinIcon(color){{
-    return L.divIcon({{
-      className: 'osm-leaflet-pin',
-      html: '<span style="display:block;width:16px;height:16px;border-radius:50%;background:' + color + ';border:3px solid #fff;box-shadow:0 2px 8px rgba(31,48,56,0.4)"></span>',
-      iconSize: [16, 16],
-      iconAnchor: [8, 8]
-    }});
-  }}
-
-  var pMarker = L.marker(pickup, {{ icon: pinIcon('#c78028') }}).addTo(map).bindPopup('<strong>Bankerohan Public Market</strong><br>Pickup Hub');
-  var dMarker = L.marker(dest, {{ icon: pinIcon('#d44750') }}).addTo(map).bindPopup('<strong>Customer Delivery</strong><br>' + dest[0].toFixed(5) + ', ' + dest[1].toFixed(5));
-  var rMarker = rider ? L.marker(rider, {{ icon: pinIcon('#18785d') }}).addTo(map).bindPopup('<strong>Rider Live Position</strong>') : null;
-
-  var boundsPts = rider ? [pickup, dest, rider] : [pickup, dest];
-  var bounds = L.latLngBounds(boundsPts);
-  map.fitBounds(bounds, {{ padding: [36, 36] }});
-
-  if(recenterBtn){{
-    recenterBtn.addEventListener('click', function(){{
-      var pts = rMarker ? [pickup, dest, rMarker.getLatLng()] : [pickup, dest];
-      map.fitBounds(L.latLngBounds(pts), {{ padding: [36, 36] }});
-    }});
-  }}
-
-  var routeLayer = null;
-  var osrmUrl = 'https://router.project-osrm.org/route/v1/driving/'
-    + pickup[1] + ',' + pickup[0] + ';' + dest[1] + ',' + dest[0]
-    + '?overview=full&geometries=geojson';
-
-  fetch(osrmUrl)
-    .then(function(r){{ return r.json(); }})
-    .then(function(data){{
-      if(data && data.routes && data.routes.length > 0){{
-        var rt = data.routes[0];
-        var coords = rt.geometry.coordinates.map(function(c){{ return [c[1], c[0]]; }});
-        routeLayer = L.polyline(coords, {{ color: '#0d7480', weight: 5, opacity: 0.9 }}).addTo(map);
-        if(summary){{
-          var km = (rt.distance / 1000).toFixed(1);
-          var mins = Math.max(1, Math.round(rt.duration / 60));
-          summary.textContent = 'Street route: ' + km + ' km · ~' + mins + ' min drive';
-        }}
-      }} else {{
-        throw new Error('no route');
-      }}
-    }})
-    .catch(function(){{
-      routeLayer = L.polyline([pickup, dest], {{ color: '#0d7480', weight: 4, dashArray: '8 6' }}).addTo(map);
-      if(summary) summary.textContent = 'Direct route shown (street routing unavailable offline)';
-    }});
-
-  if(pollUrl){{
-    setInterval(function(){{
-      fetch(pollUrl, {{ credentials: 'same-origin' }})
-        .then(function(r){{ return r.ok ? r.json() : null; }})
-        .then(function(snap){{
-          if(snap && typeof snap.lat === 'number' && typeof snap.lng === 'number'){{
-            var pos = [snap.lat, snap.lng];
-            if(rMarker){{ rMarker.setLatLng(pos); }}
-            else {{ rMarker = L.marker(pos, {{ icon: pinIcon('#18785d') }}).addTo(map).bindPopup('<strong>Rider Live Position</strong>'); }}
-          }}
-        }})
-        .catch(function(){{}});
-    }}, 5000);
-  }}
-}})();
-</script>"##,
-        clat = center.0,
-        clng = center.1,
-        zoom = zoom,
-        plat = pickup.0,
-        plng = pickup.1,
-        dlat = destination.0,
-        dlng = destination.1,
-        rider_js = rider_js,
-        poll_url_js = poll_url_js,
+</div>"##,
     )
 }
 
@@ -261,7 +197,7 @@ pub fn render_osm_address_picker(center: (f64, f64), zoom: i32) -> String {
             <a class="osm-ctrl-btn" href="/customer?map_lat={lat:.5}&amp;map_lng={lng:.5}&amp;map_z={zoom_out}#addr-picker" aria-label="Zoom out">−</a>
         </div>
     </div>
-    <p class="t-small muted">Tap any section of the OpenStreetMap to move the red delivery pin. <span class="osm-attr">Map tiles by OpenStreetMap</span></p>
+    <p class="t-small muted">Tap any section of the OpenStreetMap to move the red delivery pin. <a class="osm-attr" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
 </div>"##,
     )
 }
@@ -278,11 +214,15 @@ mod tests {
             Some((7.0610, 125.5950)),
             Some("ord-123"),
         );
-        assert!(html.contains("leaflet.js"));
-        assert!(html.contains("router.project-osrm.org"));
-        assert!(html.contains("[7.06100,125.59500]"));
-        assert!(html.contains("/rider/orders/ord-123/location"));
-        assert!(html.contains("Map tiles by OpenStreetMap"));
+        assert!(html.contains("osm-route-svg"));
+        assert!(html.contains("osm-pin"));
+        assert!(html.contains("M "));
+        assert!(html.contains("Rider last reported position"));
+        assert!(html.contains("href=\"https://www.openstreetmap.org/copyright\""));
+        assert!(html.contains("© OpenStreetMap contributors"));
+        assert!(!html.contains("<script"));
+        assert!(!html.contains("leaflet"));
+        assert!(!html.contains("router.project-osrm.org"));
     }
 
     #[test]
@@ -291,6 +231,8 @@ mod tests {
         assert!(html.contains("https://tile.openstreetmap.org/14/"));
         assert!(html.contains("osm-addr-map"));
         assert!(html.contains("osm-click-grid"));
+        assert!(html.contains("href=\"https://www.openstreetmap.org/copyright\""));
+        assert!(html.contains("© OpenStreetMap contributors"));
         assert!(!html.contains("<script"));
     }
 }
