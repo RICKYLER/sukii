@@ -2709,6 +2709,15 @@ footer.closing > .wrap {
   background: var(--surface);
   overflow: hidden;
 }
+.vendor-product__no-photo {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: var(--text-muted);
+  background: var(--surface-muted);
+  font-size: 0.875rem;
+}
 .vendor-product__media img {
   width: 100%;
   height: 100%;
