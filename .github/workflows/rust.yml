@@ -9,6 +9,33 @@ permissions:
   contents: read
 
 jobs:
+  maintainer-format:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'fix/rickeyler-prs-maintainer-pass' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - name: Format Rust workspace
+        run: cargo fmt --all
+      - name: Commit formatting changes
+        env:
+          TARGET_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if git diff --quiet; then
+            echo "Rust workspace is already formatted."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          git commit -m "style: format Rust workspace"
+          git push origin "HEAD:$TARGET_BRANCH"
+
   workflow-lint:
     name: Validate GitHub Actions workflows
     runs-on: ubuntu-latest
