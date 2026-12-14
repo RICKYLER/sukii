@@ -195,6 +195,13 @@ pub fn PureRustMap(
                     }
                 }
             }
+            a {
+                class: "map-attribution",
+                href: "https://www.openstreetmap.org/copyright",
+                target: "_blank",
+                rel: "noopener noreferrer",
+                "© OpenStreetMap contributors"
+            }
             div { class: "map-controls",
                 button {
                     r#type: "button",
