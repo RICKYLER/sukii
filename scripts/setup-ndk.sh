@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 
-NDK_DIR="/home/rickyler321/android-sdk/ndk/27.2.12479018"
-TEMP_ZIP="/home/rickyler321/android-sdk/.temp/android-ndk-r27c-linux.zip"
+if [[ -z "${ANDROID_HOME:-}" ]]; then
+    if [[ -d "$HOME/Library/Android/sdk" ]]; then
+        ANDROID_HOME="$HOME/Library/Android/sdk"
+    else
+        ANDROID_HOME="${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}"
+    fi
+fi
+export ANDROID_HOME
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 
-if [ -f "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android28-clang" ]; then
-    echo "✅ Android NDK 27.2 is already installed at $NDK_DIR"
-    exit 0
+NDK_VERSION="${ANDROID_NDK_VERSION:-27.2.12479018}"
+SDKMANAGER="${ANDROID_SDKMANAGER:-$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager}"
+
+if [[ ! -x "$SDKMANAGER" ]]; then
+    if command -v sdkmanager >/dev/null 2>&1; then
+        SDKMANAGER="$(command -v sdkmanager)"
+    else
+        echo "sdkmanager not found. Install Android command-line tools and set ANDROID_HOME." >&2
+        exit 1
+    fi
 fi
 
-mkdir -p "/home/rickyler321/android-sdk/ndk" "/home/rickyler321/android-sdk/.temp"
-
-echo "📥 Resuming Android NDK r27c download (total ~633MB)..."
-curl -L -C - -o "$TEMP_ZIP" "https://dl.google.com/android/repository/android-ndk-r27c-linux.zip"
-
-echo "📦 Extracting NDK to $NDK_DIR..."
-unzip -q -o "$TEMP_ZIP" -d "/home/rickyler321/android-sdk/ndk/"
-
-if [ -d "/home/rickyler321/android-sdk/ndk/android-ndk-r27c" ]; then
-    rm -rf "$NDK_DIR"
-    mv "/home/rickyler321/android-sdk/ndk/android-ndk-r27c" "$NDK_DIR"
-fi
-
-rm -f "$TEMP_ZIP"
-echo "🎉 Android NDK installed successfully at $NDK_DIR!"
-
+echo "Installing Android NDK $NDK_VERSION into $ANDROID_HOME"
+"$SDKMANAGER" --sdk_root="$ANDROID_HOME" "ndk;$NDK_VERSION"
