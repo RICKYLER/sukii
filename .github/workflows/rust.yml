@@ -41,6 +41,105 @@ jobs:
       TEST_DATABASE_URL: mysql://suki:runner-test@127.0.0.1:3306/suki_test
     steps:
       - uses: actions/checkout@v4
+      - name: Enforce Rust-only source tree
+        run: |
+          if git ls-files | grep -E '\\.(js|mjs|cjs|jsx|ts|tsx)
+      - name: Required check — formatting
+        run: cargo fmt --all -- --check
+      - name: Required check — workspace compilation
+        run: cargo check --workspace --locked
+      - name: Required check — Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Required check — workspace tests
+        run: cargo test --workspace --locked
+      - name: Verify release API URL fails closed
+        shell: bash
+        run: |
+          if env -u SUKI_API_URL cargo check --release --locked -p suki-mobile; then
+            echo "Release build unexpectedly accepted a missing SUKI_API_URL"
+            exit 1
+          fi
+          if SUKI_API_URL=http://api.suki.example cargo check --release --locked -p suki-mobile; then
+            echo "Release build unexpectedly accepted an insecure SUKI_API_URL"
+            exit 1
+          fi
+          SUKI_API_URL=https://api.suki.example cargo check --release --locked -p suki-mobile
+
+  native:
+    name: ${{ matrix.platform }} build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: android
+            target: aarch64-linux-android
+          - runner: macos-latest
+            platform: ios
+            target: aarch64-apple-ios-sim
+    runs-on: ${{ matrix.runner }}
+    env:
+      SUKI_API_URL: https://suki.example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - uses: actions/setup-java@v6
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: rustup target add ${{ matrix.target }}
+      - name: Install Android command-line tools
+        if: matrix.platform == 'android'
+        run: |
+          sdk_root="$RUNNER_TEMP/suki-android-sdk"
+          archive="$RUNNER_TEMP/android-command-line-tools.zip"
+          curl --fail --location --retry 3 \
+            https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+            --output "$archive"
+          echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check
+          mkdir -p "$sdk_root/cmdline-tools"
+          unzip -q "$archive" -d "$sdk_root/cmdline-tools"
+          mv "$sdk_root/cmdline-tools/cmdline-tools" "$sdk_root/cmdline-tools/latest"
+          {
+            echo "ANDROID_HOME=$sdk_root"
+            echo "ANDROID_SDK_ROOT=$sdk_root"
+            echo "NDK_HOME=$sdk_root/ndk/27.2.12479018"
+          } >> "$GITHUB_ENV"
+      - name: Install Android SDK packages
+        if: matrix.platform == 'android'
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (set +o pipefail; yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > "$RUNNER_TEMP/android-licenses.log")
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - name: Configure Gradle Maven Central fallback
+        if: matrix.platform == 'android'
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-central-fallback.gradle" <<'GRADLE'
+          gradle.beforeProject { project ->
+              project.buildscript.repositories {
+                  maven {
+                      name = "GoogleMavenCentralMirror"
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+                  }
+              }
+              project.repositories {
+                  maven {
+                      name = "GoogleMavenCentralMirror"
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+                  }
+              }
+          }
+          GRADLE
+      - run: cargo install dioxus-cli --version 0.7.10 --locked
+      - run: dx build --platform ${{ matrix.platform }} --target ${{ matrix.target }} --features mobile --locked
+        working-directory: crates/suki-mobile
+; then
+            echo "JavaScript and TypeScript files are not allowed in SUKI." >&2
+            exit 1
+          fi
       - name: Install pinned Rust toolchain
         run: rustup show
       - name: Required check — formatting
