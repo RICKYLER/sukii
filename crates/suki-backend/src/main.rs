@@ -1,5 +1,47 @@
 use std::sync::Arc;
 use suki_api::{AppState, router};
+
+fn validate_app_origin(
+    value: Option<String>,
+    production: bool,
+) -> Result<(String, bool), &'static str> {
+    let origin = match value {
+        Some(value) => value,
+        None if !production => "http://localhost:8080".into(),
+        None => return Err("APP_ORIGIN must be explicitly configured in production"),
+    };
+    let parsed = reqwest::Url::parse(&origin).map_err(|_| "APP_ORIGIN must be a valid URL")?;
+    let host = parsed.host_str().ok_or("APP_ORIGIN must include a host")?;
+    let local = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.path() != "/"
+    {
+        return Err("APP_ORIGIN must contain only the scheme, host, and optional port");
+    }
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && local && !production) {
+        return Err("APP_ORIGIN must use HTTPS outside localhost development");
+    }
+    Ok((origin.trim_end_matches('/').to_owned(), local))
+}
+
+fn validate_cookie_security(
+    value: Option<&str>,
+    production: bool,
+    local_origin: bool,
+) -> Result<bool, &'static str> {
+    match value {
+        Some("true") => Ok(true),
+        Some("false") if !production && local_origin => Ok(false),
+        Some("false") => Err("COOKIE_SECURE=false is allowed only for localhost development"),
+        Some(_) => Err("COOKIE_SECURE must be exactly true or false"),
+        None if production => Err("COOKIE_SECURE=true must be explicitly configured in production"),
+        None => Ok(true),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
@@ -36,13 +78,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|_| "Protected data migration or key validation failed")?;
     suki_api::auth::bootstrap(&db, &admin_emails).await?;
-    let origin = std::env::var("APP_ORIGIN").unwrap_or_else(|_| "http://localhost:8080".into());
-    let secure_cookies = std::env::var("COOKIE_SECURE")
-        .map(|s| s != "false")
-        .unwrap_or(true);
-    if !secure_cookies && !origin.starts_with("http://localhost:") {
-        return Err("Insecure cookies are allowed only for localhost development".into());
-    }
+    let production = !cfg!(debug_assertions);
+    let (origin, local_origin) = validate_app_origin(std::env::var("APP_ORIGIN").ok(), production)?;
+    let secure_cookies = validate_cookie_security(
+        std::env::var("COOKIE_SECURE").ok().as_deref(),
+        production,
+        local_origin,
+    )?;
     let s = Arc::new(AppState {
         db,
         rate_limits: Arc::new(suki_api::limits::RateLimits::from_env().map_err(
@@ -90,4 +132,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod deployment_tests {
+    use super::{validate_app_origin, validate_cookie_security};
+
+    #[test]
+    fn production_requires_explicit_https_origin() {
+        assert!(validate_app_origin(None, true).is_err());
+        assert!(validate_app_origin(Some("http://example.com".into()), true).is_err());
+        assert!(validate_app_origin(Some("https://example.com".into()), true).is_ok());
+    }
+
+    #[test]
+    fn origins_reject_paths_credentials_and_query_strings() {
+        for origin in [
+            "https://example.com/api",
+            "https://user@example.com",
+            "https://example.com?debug=true",
+        ] {
+            assert!(validate_app_origin(Some(origin.into()), true).is_err());
+        }
+    }
+
+    #[test]
+    fn insecure_cookies_are_local_development_only() {
+        assert!(validate_cookie_security(Some("false"), false, true).is_ok());
+        assert!(validate_cookie_security(Some("false"), false, false).is_err());
+        assert!(validate_cookie_security(Some("false"), true, true).is_err());
+        assert!(validate_cookie_security(Some("yes"), false, true).is_err());
+        assert!(validate_cookie_security(None, true, false).is_err());
+    }
 }
