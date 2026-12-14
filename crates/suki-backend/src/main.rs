@@ -1,38 +1,45 @@
 use std::sync::Arc;
 use suki_api::{AppState, router};
 
-fn normalize_app_origin(value: &str, allow_local_http: bool) -> Result<String, std::io::Error> {
-    let url = reqwest::Url::parse(value.trim()).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "APP_ORIGIN must be a valid absolute origin",
-        )
-    })?;
-    let host = url.host_str().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "APP_ORIGIN must include a host",
-        )
-    })?;
-    let local_http = url.scheme() == "http" && matches!(host, "localhost" | "127.0.0.1" | "[::1]");
-    if url.scheme() != "https" && !(allow_local_http && local_http) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "APP_ORIGIN must use HTTPS outside local debug builds",
-        ));
-    }
-    if !url.username().is_empty()
-        || url.password().is_some()
-        || url.path() != "/"
-        || url.query().is_some()
-        || url.fragment().is_some()
+fn validate_app_origin(
+    value: Option<String>,
+    production: bool,
+) -> Result<(String, bool), &'static str> {
+    let origin = match value {
+        Some(value) => value,
+        None if !production => "http://localhost:3000".into(),
+        None => return Err("APP_ORIGIN must be explicitly configured in production"),
+    };
+    let parsed = reqwest::Url::parse(&origin).map_err(|_| "APP_ORIGIN must be a valid URL")?;
+    let host = parsed.host_str().ok_or("APP_ORIGIN must include a host")?;
+    let local = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || parsed.path() != "/"
     {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "APP_ORIGIN must contain only an origin, without credentials, path, query, or fragment",
-        ));
+        return Err("APP_ORIGIN must contain only the scheme, host, and optional port");
     }
-    Ok(url.origin().ascii_serialization())
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && local && !production) {
+        return Err("APP_ORIGIN must use HTTPS outside localhost development");
+    }
+    Ok((origin.trim_end_matches('/').to_owned(), local))
+}
+
+fn validate_cookie_security(
+    value: Option<&str>,
+    production: bool,
+    local_origin: bool,
+) -> Result<bool, &'static str> {
+    match value {
+        Some("true") => Ok(true),
+        Some("false") if !production && local_origin => Ok(false),
+        Some("false") => Err("COOKIE_SECURE=false is allowed only for localhost development"),
+        Some(_) => Err("COOKIE_SECURE must be exactly true or false"),
+        None if production => Err("COOKIE_SECURE=true must be explicitly configured in production"),
+        None => Ok(true),
+    }
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -70,19 +77,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|_| "Protected data migration or key validation failed")?;
     suki_api::auth::bootstrap(&db, &admin_emails).await?;
-    let origin = match std::env::var("APP_ORIGIN") {
-        Ok(value) => normalize_app_origin(&value, cfg!(debug_assertions))?,
-        Err(std::env::VarError::NotPresent) if cfg!(debug_assertions) => {
-            "http://localhost:3000".into()
-        }
-        Err(std::env::VarError::NotPresent) => {
-            return Err("APP_ORIGIN is required for production API deployments".into());
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let production = !cfg!(debug_assertions);
+    let (origin, local_origin) = validate_app_origin(std::env::var("APP_ORIGIN").ok(), production)?;
     let web_app_origin = match std::env::var("WEB_APP_URL") {
-        Ok(value) => normalize_app_origin(&value, cfg!(debug_assertions))?,
-        Err(std::env::VarError::NotPresent) if cfg!(debug_assertions) => origin.clone(),
+        Ok(value) => validate_app_origin(Some(value), production)?.0,
+        Err(std::env::VarError::NotPresent) if !production => origin.clone(),
         Err(std::env::VarError::NotPresent) => {
             return Err("WEB_APP_URL is required for production API deployments".into());
         }
@@ -91,12 +90,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if web_app_origin != origin {
         return Err("WEB_APP_URL and APP_ORIGIN must be the same origin".into());
     }
-    let secure_cookies = std::env::var("COOKIE_SECURE")
-        .map(|s| s != "false")
-        .unwrap_or(true);
-    if !secure_cookies && !origin.starts_with("http://localhost:") {
-        return Err("Insecure cookies are allowed only for localhost development".into());
-    }
+    let secure_cookies = validate_cookie_security(
+        std::env::var("COOKIE_SECURE").ok().as_deref(),
+        production,
+        local_origin,
+    )?;
     if !cfg!(debug_assertions) && std::env::var_os("TRUSTED_PROXY_IPS").is_none() {
         return Err(
             "TRUSTED_PROXY_IPS must be explicitly set in production; use an empty value for direct connections"
@@ -154,24 +152,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{validate_app_origin, validate_cookie_security};
 
     #[test]
-    fn api_origin_requires_https_outside_local_development() {
-        assert_eq!(
-            normalize_app_origin("https://suki.example/", false)
-                .ok()
-                .as_deref(),
-            Some("https://suki.example")
-        );
-        assert_eq!(
-            normalize_app_origin("http://localhost:3000", true)
-                .ok()
-                .as_deref(),
-            Some("http://localhost:3000")
-        );
-        assert!(normalize_app_origin("http://suki.example", false).is_err());
-        assert!(normalize_app_origin("http://localhost:3000", false).is_err());
-        assert!(normalize_app_origin("https://suki.example/api", false).is_err());
+    fn production_requires_explicit_https_origin() {
+        assert!(validate_app_origin(None, true).is_err());
+        assert!(validate_app_origin(Some("http://example.com".into()), true).is_err());
+        assert!(validate_app_origin(Some("https://example.com".into()), true).is_ok());
+    }
+
+    #[test]
+    fn origins_reject_paths_credentials_and_query_strings() {
+        for origin in [
+            "https://example.com/api",
+            "https://user@example.com",
+            "https://example.com?debug=true",
+        ] {
+            assert!(validate_app_origin(Some(origin.into()), true).is_err());
+        }
+    }
+
+    #[test]
+    fn insecure_cookies_are_local_development_only() {
+        assert!(validate_cookie_security(Some("false"), false, true).is_ok());
+        assert!(validate_cookie_security(Some("false"), false, false).is_err());
+        assert!(validate_cookie_security(Some("false"), true, true).is_err());
+        assert!(validate_cookie_security(Some("yes"), false, true).is_err());
+        assert!(validate_cookie_security(None, true, false).is_err());
     }
 }
