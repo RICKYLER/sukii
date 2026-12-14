@@ -214,7 +214,11 @@ fn ProductCard(product: Product) -> Element {
     rsx! {
         article { class: "product-card",
             div { class: "product-photo",
-                if let Some(photo) = photo { img { src: "{photo}", alt: "", loading: "lazy" } }
+                if let Some(photo) = photo {
+                    img { src: "{photo}", alt: "", loading: "lazy" }
+                } else {
+                    div { class: "product-photo-placeholder", role: "img", aria_label: "No photo uploaded", "No photo uploaded" }
+                }
                 if let Some(label) = suki_shared::catalog::photo_freshness(product.photos_updated_at, crate::now()) {
                     span { class: "photo-chip", "{label}" if product.photo_count > 1 { " · {product.photo_count} photos" } }
                 }
