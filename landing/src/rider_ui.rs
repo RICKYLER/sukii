@@ -902,7 +902,7 @@ fn render_workspace(
             r##"<details class="rider-panel rider-disclosure" open>
                 <summary class="rider-disclosure__summary">
                     <span>Report delivery coordinates</span>
-                    <span class="rider-badge">Live GPS</span>
+                    <span class="rider-badge">Manual location</span>
                 </summary>
                 <div class="rider-disclosure__body">
                     <div class="rider-panel__head">
