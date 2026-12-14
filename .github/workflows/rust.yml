@@ -13,7 +13,7 @@ jobs:
     name: Validate GitHub Actions workflows
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version: '1.24'
@@ -40,7 +40,7 @@ jobs:
     env:
       TEST_DATABASE_URL: mysql://suki:runner-test@127.0.0.1:3306/suki_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install pinned Rust toolchain
         run: rustup show
       - name: Required check — formatting
@@ -80,7 +80,7 @@ jobs:
     env:
       SUKI_API_URL: https://suki.example.invalid
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install pinned Rust toolchain
         run: rustup show
       - uses: actions/setup-java@v6
