@@ -129,11 +129,20 @@ impl LandingState {
             .map(|v| v.trim().trim_end_matches('/').to_string())
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "http://127.0.0.1:8080".into());
-        let app_origin = std::env::var("WEB_APP_URL")
-            .ok()
-            .map(|v| v.trim().trim_end_matches('/').to_string())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "http://localhost:3000".into());
+        let app_origin = match std::env::var("WEB_APP_URL") {
+            Ok(value) => normalize_app_origin(&value, cfg!(debug_assertions))?,
+            Err(std::env::VarError::NotPresent) if cfg!(debug_assertions) => {
+                "http://localhost:3000".into()
+            }
+            Err(std::env::VarError::NotPresent) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "WEB_APP_URL is required for production landing deployments",
+                )
+                .into());
+            }
+            Err(error) => return Err(error.into()),
+        };
         let proxy_value = std::env::var("LANDING_TRUSTED_PROXY_IPS").unwrap_or_default();
         let trusted_proxies = parse_trusted_proxy_ips(&proxy_value)?;
         let client = reqwest::Client::builder()
@@ -166,6 +175,44 @@ impl LandingState {
         }
         Ok(value)
     }
+}
+
+fn normalize_app_origin(
+    value: &str,
+    allow_local_http: bool,
+) -> Result<String, std::io::Error> {
+    let url = reqwest::Url::parse(value.trim()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "WEB_APP_URL must be a valid absolute origin",
+        )
+    })?;
+    let host = url.host_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "WEB_APP_URL must include a host",
+        )
+    })?;
+    let local_http = url.scheme() == "http"
+        && matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+    if url.scheme() != "https" && !(allow_local_http && local_http) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "WEB_APP_URL must use HTTPS outside local debug builds",
+        ));
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "WEB_APP_URL must contain only an origin, without credentials, path, query, or fragment",
+        ));
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
 fn parse_trusted_proxy_ips(value: &str) -> Result<HashSet<IpAddr>, std::io::Error> {
@@ -3888,6 +3935,21 @@ mod tests {
             session_cache: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
             trusted_proxies: HashSet::new(),
         }
+    }
+
+    #[test]
+    fn app_origin_requires_https_outside_local_development() {
+        assert_eq!(
+            normalize_app_origin("https://suki.example/", false).ok().as_deref(),
+            Some("https://suki.example")
+        );
+        assert_eq!(
+            normalize_app_origin("http://localhost:3000", true).ok().as_deref(),
+            Some("http://localhost:3000")
+        );
+        assert!(normalize_app_origin("http://suki.example", false).is_err());
+        assert!(normalize_app_origin("http://localhost:3000", false).is_err());
+        assert!(normalize_app_origin("https://suki.example/account", false).is_err());
     }
 
     #[test]
