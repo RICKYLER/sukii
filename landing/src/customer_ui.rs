@@ -1085,6 +1085,28 @@ mod photo_tests {
     }
 
     #[test]
+    fn product_without_vendor_photo_renders_neutral_placeholder() {
+        let session = session();
+        let mut product = product();
+        product.image.clear();
+        product.image_url = None;
+        product.photo_count = 0;
+        product.photos_updated_at = None;
+        let html = render_customer_product_page(&ProductPageView {
+            session: &session,
+            product: &product,
+            photos: &[],
+            selected: 0,
+            basket_count: 0,
+            order_count: 0,
+            now: 1_796_938_920,
+        });
+
+        assert!(html.contains("No photo uploaded"));
+        assert!(!html.contains("/assets/images/"));
+    }
+
+    #[test]
     fn product_page_renders_gallery_and_hides_internals() {
         let session = session();
         let p = product();
