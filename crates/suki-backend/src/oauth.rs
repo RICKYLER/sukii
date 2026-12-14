@@ -41,8 +41,7 @@ impl GoogleOAuthConfig {
         let web_redirect_base = std::env::var("WEB_APP_URL")
             .ok()
             .map(|v| v.trim().trim_end_matches('/').to_string())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "http://127.0.0.1:3000".into());
+            .filter(|v| !v.is_empty())?;
 
         Some(Self {
             client_id,
@@ -115,14 +114,7 @@ fn redirect_with_error(base: &str, msg: &str) -> Response {
 
 pub async fn google_start(State(s): State<App>) -> Result<Response> {
     let Some(cfg) = GoogleOAuthConfig::from_env() else {
-        let web_base = std::env::var("WEB_APP_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1:3000".into())
-            .trim_end_matches('/')
-            .to_string();
-        return Ok(redirect_with_error(
-            &web_base,
-            "Google Sign-In is not configured on this server yet.",
-        ));
+        return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
     };
 
     let csrf_state = random_b64(24)?;
@@ -172,11 +164,7 @@ pub async fn google_callback(
     Query(q): Query<GoogleCallbackQuery>,
 ) -> Result<Response> {
     let Some(cfg) = GoogleOAuthConfig::from_env() else {
-        let web_base = std::env::var("WEB_APP_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1:3000".into())
-            .trim_end_matches('/')
-            .to_string();
-        return Ok(redirect_with_error(&web_base, "Google Sign-In is unavailable."));
+        return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
     };
 
     if q.error.is_some() {
