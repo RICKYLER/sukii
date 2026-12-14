@@ -3576,10 +3576,7 @@ async fn vendor_goods_upload(
 
     let mut form = reqwest::multipart::Form::new().part(
         "product",
-        reqwest::multipart::Part::bytes(dto_bytes)
-            .file_name("product.json")
-            .mime_str("application/json")
-            .expect("valid json mime"),
+        reqwest::multipart::Part::bytes(dto_bytes).file_name("product.json"),
     );
     if let Some((bytes, filename)) = photo_bytes {
         form = form.part(
