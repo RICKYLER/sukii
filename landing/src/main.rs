@@ -85,7 +85,7 @@ pub struct LandingState {
 }
 
 impl LandingState {
-    pub fn from_env() -> Self {
+    pub fn from_env() -> Result<Self, reqwest::Error> {
         let api_base = std::env::var("SUKI_API_URL")
             .ok()
             .map(|v| v.trim().trim_end_matches('/').to_string())
@@ -99,14 +99,13 @@ impl LandingState {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .expect("HTTP client initialization must succeed");
-        Self {
+            .build()?;
+        Ok(Self {
             api_base,
             app_origin,
             client,
             session_cache: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
-        }
+        })
     }
 }
 
@@ -352,7 +351,7 @@ pub struct QuoteResponse {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -370,7 +369,7 @@ async fn main() {
 
     info!("Serving static assets from: {:?}", assets_dir);
 
-    let app = app_router(assets_dir, LandingState::from_env());
+    let app = app_router(assets_dir, LandingState::from_env()?);
 
     let port: u16 = std::env::var("PORT")
         .ok()
@@ -380,11 +379,9 @@ async fn main() {
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     info!("Suki Davao Pure Rust Landing Page starting on http://{}", addr);
 
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .unwrap_or_else(|e| panic!("Failed to bind to {}: {}", addr, e));
-
-    axum::serve(listener, app).await.unwrap();
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
 }
 
 pub fn app_router(assets_dir: PathBuf, state: LandingState) -> Router {
