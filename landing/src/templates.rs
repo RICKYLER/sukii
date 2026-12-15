@@ -61,15 +61,6 @@ fn preset_href(preset: &str, district: &str) -> String {
     )
 }
 
-fn hub_image(hub_id: &str) -> &'static str {
-    match hub_id {
-        "bankerohan-produce" => "/assets/images/hero.jpg",
-        "bankerohan-seafood" => "/assets/images/fish.jpg",
-        "bankerohan-poultry" => "/assets/images/chicken.jpg",
-        _ => "/assets/images/tomatoes.jpg",
-    }
-}
-
 pub(crate) fn render_arrow_svg() -> &'static str {
     r##"<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><line class="m-arrow__stem" x1="1" y1="6" x2="10" y2="6"/><polyline class="m-arrow__head" points="6,2 10,6 6,10"/></svg>"##
 }
@@ -77,18 +68,16 @@ pub(crate) fn render_arrow_svg() -> &'static str {
 pub(crate) fn render_header(hubs: &[MarketHub]) -> String {
     let mut menu_cards = String::new();
     for hub in hubs {
-        let img = hub_image(hub.id);
         let _ = write!(
             menu_cards,
             r##"<a class="menu-card span-4" href="/#hub-{id}">
                 <div class="panel">
-                    <img class="frame__img" src="{img}" alt="{name} wholesale market hub" width="640" height="420">
+                    <div class="frame__img frame__placeholder" role="img" aria-label="{name} vendor photos appear on live listings">Vendor photos appear on live listings</div>
                 </div>
                 <span class="t-label muted">{tag}</span>
                 <span class="t-card">{name} ({vendors} stalls)</span>
             </a>"##,
             id = escape_html(hub.id),
-            img = img,
             tag = escape_html(hub.tag),
             name = escape_html(hub.name),
             vendors = hub.active_vendors,
@@ -559,7 +548,6 @@ fn render_hero(quote: &ComputedQuote) -> String {
 fn render_hubs(hubs: &[MarketHub]) -> String {
     let mut cards = String::new();
     for hub in hubs {
-        let img = hub_image(hub.id);
         let _ = write!(
             cards,
             r##"<article class="card card--open span-4" id="hub-{id}">
@@ -568,7 +556,7 @@ fn render_hubs(hubs: &[MarketHub]) -> String {
     <p class="t-small muted">{vendors} verified suki stalls · {location}</p>
     <div class="panel">
         <span class="m-zoom">
-            <img class="frame__img" src="{img}" alt="{name} wholesale market hub in Davao City" loading="lazy" width="640" height="420">
+            <div class="frame__img frame__placeholder" role="img" aria-label="{name} vendor photos appear on live listings">Vendor photos appear on live listings</div>
         </span>
     </div>
 </article>"##,
@@ -577,7 +565,6 @@ fn render_hubs(hubs: &[MarketHub]) -> String {
             name = escape_html(hub.name),
             vendors = hub.active_vendors,
             location = escape_html(hub.location),
-            img = img,
         );
     }
 
@@ -606,7 +593,7 @@ fn render_price_index(items: &[PriceItem], quote: &ComputedQuote) -> String {
             rows,
             r##"<article class="price-row">
     <div class="price-row__item">
-        <img class="price-row__thumb" src="{img}" alt="{name}" loading="lazy" width="48" height="48">
+        <span class="price-row__thumb" aria-hidden="true"></span>
         <div>
             <span class="price-row__name">{name}</span>
             <span class="price-row__origin">{origin}</span>
@@ -624,7 +611,6 @@ fn render_price_index(items: &[PriceItem], quote: &ComputedQuote) -> String {
         <button type="submit" class="btn btn--secondary">Add to quote</button>
     </form>
 </article>"##,
-            img = escape_html(item.image_path),
             name = escape_html(item.name),
             origin = escape_html(item.origin_market),
             palengke = escape_html(&palengke),
@@ -700,7 +686,7 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
                 basket_rows,
                 r##"<div class="basket-item">
     <div class="basket-item__left">
-        <img class="basket-item__thumb" src="{img}" alt="{name}" width="36" height="36">
+        <span class="basket-item__thumb" aria-hidden="true"></span>
         <div class="basket-item__info">
             <strong>{name}</strong>
             <span class="basket-item__meta">{qty} · {unit_price}/{unit}</span>
@@ -722,7 +708,6 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
         </form>
     </div>
 </div>"##,
-                img = escape_html(line.item.image_path),
                 name = escape_html(line.item.name),
                 qty = escape_html(&format_qty(line.qty_milli, line.item.unit)),
                 unit_price = escape_html(&peso(line.item.palengke_centavos)),
@@ -887,13 +872,12 @@ fn render_app_section(quote: &ComputedQuote) -> String {
         let _ = write!(
             cards_html,
             r##"<div class="device__card">
-    <img src="{img}" alt="{name}" width="140" height="76" loading="lazy" decoding="async">
+    <span class="device__card-placeholder" aria-hidden="true"></span>
     <div>
         <strong>{name}</strong>
         <span>{price}</span>
     </div>
 </div>"##,
-            img = escape_html(line.item.image_path),
             name = escape_html(line.item.name),
             price = escape_html(&peso(line.line_centavos)),
         );
