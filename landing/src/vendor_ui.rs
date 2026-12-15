@@ -412,7 +412,7 @@ pub fn render_vendor_portal(view: &VendorPortalView<'_>) -> String {
                     </div>
                 </div>
                 <div class="vendor-onboarding__media">
-                    <img src="/assets/images/hero.jpg" alt="Fresh produce and harvest crates at Bankerohan Public Market" width="640" height="440" decoding="async">
+                    <div class="vendor-onboarding__placeholder">Your actual goods photos will appear after you upload them.</div>
                 </div>
             </div>"##,
             gcash_step_state = escape_html(gcash_step_state),
