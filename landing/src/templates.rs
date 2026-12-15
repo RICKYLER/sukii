@@ -469,7 +469,7 @@ fn render_hero(quote: &ComputedQuote) -> String {
     if let Some(line) = quote.lines.first() {
         first_line = format!(
             "{} {}",
-            format_qty(line.qty_milli, &line.item.unit),
+            format_qty(line.qty_milli, line.item.unit),
             line.item.name
         );
     }
@@ -544,7 +544,7 @@ fn render_hero(quote: &ComputedQuote) -> String {
     </div>
 </section>"##,
         arrow = render_arrow_svg(),
-        district = escape_html(&quote.district.name),
+        district = escape_html(quote.district.name),
         total = escape_html(&quote.total_peso()),
         savings = escape_html(&quote.savings_peso()),
         mins = quote.district.est_minutes,
@@ -624,16 +624,16 @@ fn render_price_index(items: &[PriceItem], quote: &ComputedQuote) -> String {
         <button type="submit" class="btn btn--secondary">Add to quote</button>
     </form>
 </article>"##,
-            img = escape_html(&item.image_path),
-            name = escape_html(&item.name),
-            origin = escape_html(&item.origin_market),
+            img = escape_html(item.image_path),
+            name = escape_html(item.name),
+            origin = escape_html(item.origin_market),
             palengke = escape_html(&palengke),
-            unit = escape_html(short_unit(&item.unit)),
+            unit = escape_html(short_unit(item.unit)),
             supermarket = escape_html(&supermarket),
             savings = item.savings_percent,
-            district = escape_html(&quote.district.name),
+            district = escape_html(quote.district.name),
             basket = escape_html(&quote.basket_param),
-            slug = escape_html(&item.slug),
+            slug = escape_html(item.slug),
         );
     }
 
@@ -671,7 +671,7 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
         let _ = write!(
             tabs_html,
             r##"<a class="tab" href="{href}" aria-selected="{selected}">{label}</a>"##,
-            href = escape_html(&preset_href(slug, &quote.district.name)),
+            href = escape_html(&preset_href(slug, quote.district.name)),
         );
     }
 
@@ -685,7 +685,7 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
         let _ = write!(
             district_options,
             r#"<option value="{name}"{selected}>{name} ({km:.1} km · ~{mins} min)</option>"#,
-            name = escape_html(&d.name),
+            name = escape_html(d.name),
             km = d.distance_km,
             mins = d.est_minutes,
         );
@@ -722,14 +722,14 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
         </form>
     </div>
 </div>"##,
-                img = escape_html(&line.item.image_path),
-                name = escape_html(&line.item.name),
-                qty = escape_html(&format_qty(line.qty_milli, &line.item.unit)),
+                img = escape_html(line.item.image_path),
+                name = escape_html(line.item.name),
+                qty = escape_html(&format_qty(line.qty_milli, line.item.unit)),
                 unit_price = escape_html(&peso(line.item.palengke_centavos)),
-                unit = escape_html(short_unit(&line.item.unit)),
-                district = escape_html(&quote.district.name),
+                unit = escape_html(short_unit(line.item.unit)),
+                district = escape_html(quote.district.name),
                 basket = escape_html(&quote.basket_param),
-                slug = escape_html(&line.item.slug),
+                slug = escape_html(line.item.slug),
                 line_total = escape_html(&peso(line.line_centavos)),
             );
         }
@@ -803,13 +803,13 @@ fn render_calculator(quote: &ComputedQuote, districts: &[DavaoDistrict]) -> Stri
     </div>
 </section>"##,
         tabs_html = tabs_html,
-        district = escape_html(&quote.district.name),
+        district = escape_html(quote.district.name),
         km = quote.district.distance_km,
         mins = quote.district.est_minutes,
         us = quote.calculated_in_microseconds,
         district_options = district_options,
         basket = escape_html(&quote.basket_param),
-        preset = escape_html(&quote.active_preset),
+        preset = escape_html(quote.active_preset),
         basket_rows = basket_rows,
         subtotal = escape_html(&quote.subtotal_peso()),
         delivery = escape_html(&quote.delivery_peso()),
@@ -893,8 +893,8 @@ fn render_app_section(quote: &ComputedQuote) -> String {
         <span>{price}</span>
     </div>
 </div>"##,
-            img = escape_html(&line.item.image_path),
-            name = escape_html(&line.item.name),
+            img = escape_html(line.item.image_path),
+            name = escape_html(line.item.name),
             price = escape_html(&peso(line.line_centavos)),
         );
     }
@@ -957,7 +957,7 @@ fn render_app_section(quote: &ComputedQuote) -> String {
     </div>
 </section>"##,
         arrow = render_arrow_svg(),
-        district = escape_html(&quote.district.name),
+        district = escape_html(quote.district.name),
         total = escape_html(&quote.total_peso()),
         mins = quote.district.est_minutes,
         cards_html = cards_html,
@@ -1019,7 +1019,7 @@ fn render_footer(quote: &ComputedQuote) -> String {
 <nav class="actionbar" aria-label="Quick mobile actions">
     <a class="btn btn--primary" href="#calculator">Quote · {total}</a>
 </nav>"##,
-        district = escape_html(&quote.district.name),
+        district = escape_html(quote.district.name),
         arrow = render_arrow_svg(),
         total = escape_html(&quote.total_peso()),
         savings = escape_html(&quote.savings_peso()),
