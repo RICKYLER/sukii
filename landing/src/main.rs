@@ -2242,10 +2242,10 @@ async fn rider_api_proxy<T: Serialize>(
         Ok(r) => {
             let err = extract_api_error(r)
                 .await
-                .unwrap_or_else(|| err_fallback.into());
+                .unwrap_or_else(|| messages.err_fallback.into());
             rider_redirect_dest(filter, messages.order_id, "err", &err)
         }
-        Err(_) => rider_redirect_dest(filter, order_id, "err", "Backend API offline."),
+        Err(_) => rider_redirect_dest(filter, messages.order_id, "err", messages.err_fallback),
     };
     if let Ok(hv) = HeaderValue::from_str(&dest) {
         out.insert(LOCATION, hv);
@@ -2795,10 +2795,10 @@ async fn vendor_api_proxy<T: Serialize>(
         Ok(r) => {
             let err = extract_api_error(r)
                 .await
-                .unwrap_or_else(|| err_fallback.into());
-            vendor_redirect_dest("err", &err, anchor)
+                .unwrap_or_else(|| messages.err_fallback.into());
+            vendor_redirect_dest("err", &err, messages.anchor)
         }
-        Err(_) => vendor_redirect_dest("err", "Backend API offline.", anchor),
+        Err(_) => vendor_redirect_dest("err", messages.err_fallback, messages.anchor),
     };
     vendor_redirect_response(out, &dest)
 }
@@ -3494,10 +3494,10 @@ async fn admin_api_proxy<T: Serialize>(
         Ok(r) => {
             let err = extract_api_error(r)
                 .await
-                .unwrap_or_else(|| err_fallback.into());
-            admin_redirect_dest(tab, "err", &err, extra)
+                .unwrap_or_else(|| messages.err_fallback.into());
+            admin_redirect_dest(messages.tab, "err", &err, messages.extra)
         }
-        Err(_) => admin_redirect_dest(tab, "err", "Backend API offline.", extra),
+        Err(_) => admin_redirect_dest(messages.tab, "err", messages.err_fallback, messages.extra),
     };
     admin_redirect_response(out, &dest)
 }
