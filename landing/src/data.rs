@@ -28,6 +28,7 @@ pub struct PriceItem {
     pub palengke_price: f64,
     pub supermarket_price: f64,
     pub savings_percent: u32,
+    pub image_path: &'static str,
     pub origin_market: &'static str,
 }
 
@@ -177,6 +178,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 380.00,
             supermarket_price: 590.00,
             savings_percent: 36,
+            image_path: "",
             origin_market: "Bankerohan Seafood Wing",
         },
         PriceItem {
@@ -189,6 +191,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 160.00,
             supermarket_price: 280.00,
             savings_percent: 43,
+            image_path: "",
             origin_market: "Bankerohan Fruit Arcade",
         },
         PriceItem {
@@ -201,6 +204,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 140.00,
             supermarket_price: 220.00,
             savings_percent: 36,
+            image_path: "",
             origin_market: "Bankerohan Fruit Arcade",
         },
         PriceItem {
@@ -213,6 +217,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 45.00,
             supermarket_price: 85.00,
             savings_percent: 47,
+            image_path: "",
             origin_market: "Bankerohan Bagsakan",
         },
         PriceItem {
@@ -225,6 +230,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 60.00,
             supermarket_price: 105.00,
             savings_percent: 43,
+            image_path: "",
             origin_market: "Bankerohan Bagsakan",
         },
         PriceItem {
@@ -237,6 +243,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 210.00,
             supermarket_price: 315.00,
             savings_percent: 33,
+            image_path: "",
             origin_market: "Bankerohan Meat Section",
         },
         PriceItem {
@@ -249,6 +256,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 65.00,
             supermarket_price: 110.00,
             savings_percent: 41,
+            image_path: "",
             origin_market: "Bankerohan Bagsakan",
         },
         PriceItem {
@@ -261,6 +269,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 50.00,
             supermarket_price: 90.00,
             savings_percent: 44,
+            image_path: "",
             origin_market: "Bankerohan Bagsakan",
         },
         PriceItem {
@@ -273,6 +282,7 @@ pub fn get_price_index() -> Vec<PriceItem> {
             palengke_price: 65.00,
             supermarket_price: 105.00,
             savings_percent: 38,
+            image_path: "",
             origin_market: "Bankerohan Fruit Arcade",
         },
     ]
