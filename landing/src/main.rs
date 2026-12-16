@@ -2274,9 +2274,9 @@ async fn handle_rider_status(
         },
         &RiderProxyMessages {
             order_id: &order_id,
-        filter: form.filter.as_deref(),
-        ok_msg: "Delivery status updated.",
-        err_fallback: "Could not update order status.",
+            filter: form.filter.as_deref(),
+            ok_msg: "Delivery status updated.",
+            err_fallback: "Could not update order status.",
         },
     )
     .await
@@ -2335,9 +2335,9 @@ async fn handle_rider_purchase(
         &payload,
         &RiderProxyMessages {
             order_id: &order_id,
-        filter: form.filter.as_deref(),
-        ok_msg: "Item purchase recorded.",
-        err_fallback: "Could not record item purchase.",
+            filter: form.filter.as_deref(),
+            ok_msg: "Item purchase recorded.",
+            err_fallback: "Could not record item purchase.",
         },
     )
     .await
@@ -2357,9 +2357,9 @@ async fn handle_rider_reconcile(
         &serde_json::json!({}),
         &RiderProxyMessages {
             order_id: &order_id,
-        filter: form.filter.as_deref(),
-        ok_msg: "Purchases reconciled.",
-        err_fallback: "Could not reconcile purchases.",
+            filter: form.filter.as_deref(),
+            ok_msg: "Purchases reconciled.",
+            err_fallback: "Could not reconcile purchases.",
         },
     )
     .await
@@ -2399,9 +2399,9 @@ async fn handle_rider_collect_cash(
         &CashCollection { amount_centavos },
         &RiderProxyMessages {
             order_id: &order_id,
-        filter: form.filter.as_deref(),
-        ok_msg: "COD cash collection recorded.",
-        err_fallback: "Could not record cash collection.",
+            filter: form.filter.as_deref(),
+            ok_msg: "COD cash collection recorded.",
+            err_fallback: "Could not record cash collection.",
         },
     )
     .await
@@ -2423,9 +2423,9 @@ async fn handle_rider_settle_vendor(
         },
         &RiderProxyMessages {
             order_id: &order_id,
-        filter: form.filter.as_deref(),
-        ok_msg: "Vendor settlement recorded.",
-        err_fallback: "Could not record vendor settlement.",
+            filter: form.filter.as_deref(),
+            ok_msg: "Vendor settlement recorded.",
+            err_fallback: "Could not record vendor settlement.",
         },
     )
     .await
@@ -2477,9 +2477,9 @@ async fn handle_rider_location(
         },
         &RiderProxyMessages {
             order_id: &order_id,
-        filter: form.filter.as_deref(),
-        ok_msg: "Rider location updated.",
-        err_fallback: "Could not update rider location.",
+            filter: form.filter.as_deref(),
+            ok_msg: "Rider location updated.",
+            err_fallback: "Could not update rider location.",
         },
     )
     .await
@@ -2501,9 +2501,9 @@ async fn handle_rider_message(
         },
         &RiderProxyMessages {
             order_id: &order_id,
-        filter: form.filter.as_deref(),
-        ok_msg: "Message sent.",
-        err_fallback: "Could not send message.",
+            filter: form.filter.as_deref(),
+            ok_msg: "Message sent.",
+            err_fallback: "Could not send message.",
         },
     )
     .await
@@ -2827,8 +2827,8 @@ async fn handle_vendor_payment_profile(
         &payload,
         &VendorProxyMessages {
             ok_msg: "Payment profile saved.",
-        err_fallback: "Could not update payment profile.",
-        anchor: "",
+            err_fallback: "Could not update payment profile.",
+            anchor: "",
         },
     )
     .await
@@ -2926,8 +2926,8 @@ async fn handle_vendor_photo_cover(
         &serde_json::json!({}),
         &VendorProxyMessages {
             ok_msg: "Cover photo updated.",
-        err_fallback: "Could not change the cover photo.",
-        anchor: &format!("&edit={pid}#photo-gallery"),
+            err_fallback: "Could not change the cover photo.",
+            anchor: &format!("&edit={pid}#photo-gallery"),
         },
     )
     .await
@@ -2949,8 +2949,8 @@ async fn handle_vendor_photo_delete(
         &serde_json::json!({}),
         &VendorProxyMessages {
             ok_msg: "Photo removed.",
-        err_fallback: "Could not remove the photo.",
-        anchor: &format!("&edit={pid}#photo-gallery"),
+            err_fallback: "Could not remove the photo.",
+            anchor: &format!("&edit={pid}#photo-gallery"),
         },
     )
     .await
@@ -3055,8 +3055,8 @@ async fn handle_vendor_price(
         &UpdatePriceDto { price_centavos },
         &VendorProxyMessages {
             ok_msg: "Product price updated.",
-        err_fallback: "Could not update price.",
-        anchor: "#inventory",
+            err_fallback: "Could not update price.",
+            anchor: "#inventory",
         },
     )
     .await
@@ -3083,8 +3083,8 @@ async fn handle_vendor_availability(
         },
         &VendorProxyMessages {
             ok_msg: msg,
-        err_fallback: "Could not update availability.",
-        anchor: "#inventory",
+            err_fallback: "Could not update availability.",
+            anchor: "#inventory",
         },
     )
     .await
@@ -3119,8 +3119,8 @@ async fn handle_vendor_confirm_item(
         },
         &VendorProxyMessages {
             ok_msg: "Order item availability confirmed.",
-        err_fallback: "Could not confirm item availability.",
-        anchor: "#incoming",
+            err_fallback: "Could not confirm item availability.",
+            anchor: "#incoming",
         },
     )
     .await
@@ -3531,9 +3531,9 @@ async fn handle_admin_approve(
         &serde_json::json!({}),
         &AdminProxyMessages {
             tab: "approvals",
-        extra: "",
-        ok_msg: "Applicant approved and activated.",
-        err_fallback: "Could not approve account.",
+            extra: "",
+            ok_msg: "Applicant approved and activated.",
+            err_fallback: "Could not approve account.",
         },
     )
     .await
@@ -3552,9 +3552,9 @@ async fn handle_admin_reject(
         &serde_json::json!({}),
         &AdminProxyMessages {
             tab: "approvals",
-        extra: "",
-        ok_msg: "Applicant rejected.",
-        err_fallback: "Could not reject account.",
+            extra: "",
+            ok_msg: "Applicant rejected.",
+            err_fallback: "Could not reject account.",
         },
     )
     .await
@@ -3577,9 +3577,9 @@ async fn handle_admin_user_update(
         },
         &AdminProxyMessages {
             tab: "users",
-        extra: "",
-        ok_msg: "User account updated.",
-        err_fallback: "Could not update user account.",
+            extra: "",
+            ok_msg: "User account updated.",
+            err_fallback: "Could not update user account.",
         },
     )
     .await
@@ -3621,9 +3621,9 @@ async fn handle_admin_verify_payment(
         },
         &AdminProxyMessages {
             tab: "payments",
-        extra: "",
-        ok_msg: msg,
-        err_fallback: "Could not verify payment.",
+            extra: "",
+            ok_msg: msg,
+            err_fallback: "Could not verify payment.",
         },
     )
     .await
@@ -3646,9 +3646,9 @@ async fn handle_admin_assign_order(
         },
         &AdminProxyMessages {
             tab: "orders",
-        extra: &extra,
-        ok_msg: "Courier assigned to order.",
-        err_fallback: "Could not assign courier.",
+            extra: &extra,
+            ok_msg: "Courier assigned to order.",
+            err_fallback: "Could not assign courier.",
         },
     )
     .await
@@ -3674,9 +3674,9 @@ async fn handle_admin_process_refund(
         },
         &AdminProxyMessages {
             tab: "orders",
-        extra: &extra,
-        ok_msg: "Refund reference recorded.",
-        err_fallback: "Could not process refund.",
+            extra: &extra,
+            ok_msg: "Refund reference recorded.",
+            err_fallback: "Could not process refund.",
         },
     )
     .await
@@ -3697,9 +3697,9 @@ async fn handle_admin_create_category(
         },
         &AdminProxyMessages {
             tab: "users",
-        extra: "",
-        ok_msg: "Category created.",
-        err_fallback: "Could not create category.",
+            extra: "",
+            ok_msg: "Category created.",
+            err_fallback: "Could not create category.",
         },
     )
     .await
@@ -3731,9 +3731,9 @@ async fn handle_admin_update_settings(
         },
         &AdminProxyMessages {
             tab: "settings",
-        extra: "",
-        ok_msg: "Platform settings updated.",
-        err_fallback: "Could not update settings.",
+            extra: "",
+            ok_msg: "Platform settings updated.",
+            err_fallback: "Could not update settings.",
         },
     )
     .await
