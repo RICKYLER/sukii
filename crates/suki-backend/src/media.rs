@@ -59,6 +59,21 @@ pub async fn photo(State(s): State<App>, Path(name): Path<String>) -> Result<imp
     ))
 }
 
+async fn store_image(s: &App, object_id: &str, bytes: Vec<u8>) -> Result<(String, Option<String>)> {
+    let key = format!("images/{object_id}.jpg");
+    if let Some(r2) = &s.r2 {
+        let public_url = r2.put(&key, bytes).await?;
+        return Ok((key, Some(public_url)));
+    }
+    tokio::fs::create_dir_all(&s.media_dir)
+        .await
+        .map_err(storage_error)?;
+    tokio::fs::write(s.media_dir.join(format!("{object_id}.jpg")), &bytes)
+        .await
+        .map_err(storage_error)?;
+    Ok((key, None))
+}
+
 pub async fn create(
     State(s): State<App>,
     u: User,
@@ -177,12 +192,7 @@ async fn mutate(s: App, u: User, pid: Option<i64>, mut multipart: Multipart) -> 
 
     let uploaded = if let Some(bytes) = sanitized {
         let object_id = id();
-        let key = format!("images/{object_id}.jpg");
-        let r2 = s.r2.as_ref().ok_or(ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Image storage unavailable".into(),
-        ))?;
-        let public_url = r2.put(&key, bytes).await?;
+        let (key, public_url) = store_image(&s, &object_id, bytes).await?;
         Some((object_id, key, public_url))
     } else {
         None
@@ -204,10 +214,13 @@ async fn mutate(s: App, u: User, pid: Option<i64>, mut multipart: Multipart) -> 
                 .bind(input.weight_grams).bind(&url).bind(now()).execute(&mut *tx).await?.last_insert_id()
         };
         if let Some((object_id, key, public_url)) = &uploaded {
+            let stored_url = public_url
+                .clone()
+                .unwrap_or_else(|| format!("{PREFIX}{object_id}.jpg"));
             sqlx::query("INSERT INTO media_objects(id,owner_id,product_id,object_key,public_url,created_at) VALUES (?,?,?,?,?,?)")
-                .bind(object_id).bind(&u.id).bind(product_id).bind(key).bind(public_url).bind(now()).execute(&mut *tx).await?;
+                .bind(object_id).bind(&u.id).bind(product_id).bind(key).bind(&stored_url).bind(now()).execute(&mut *tx).await?;
             sqlx::query("UPDATE products SET image_url=? WHERE id=? AND vendor_id=?")
-                .bind(public_url).bind(product_id).bind(&u.id).execute(&mut *tx).await?;
+                .bind(public_url.as_deref()).bind(product_id).bind(&u.id).execute(&mut *tx).await?;
             crate::product_photos::replace_cover(&mut tx, product_id as i64, &u.id, object_id, &name_for_alt).await?;
         }
         audit(&mut tx, &u.id, if pid.is_some() {"product.edit"} else {"product.create"}, &product_id.to_string(), json!({"price_centavos":input.price_centavos})).await?;
@@ -216,6 +229,10 @@ async fn mutate(s: App, u: User, pid: Option<i64>, mut multipart: Multipart) -> 
     match result {
         Ok(product_id) => {
             tx.commit().await?;
+            s.notify(
+                realtime::AppTarget::Public,
+                suki_shared::realtime::AppEvent::CatalogUpdated,
+            );
             Ok(product_id)
         }
         Err(error) => Err(error),
@@ -319,7 +336,6 @@ pub(crate) async fn sanitize_with_profile(
         limits.max_image_height = Some(4096);
         limits.max_alloc = Some(96 * 1024 * 1024);
         reader.limits(limits);
-
         let mut decoder = reader.into_decoder().map_err(|_| invalid())?;
         let orientation = decoder
             .orientation()
@@ -387,27 +403,24 @@ pub async fn avatar(
     }
     let bytes = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await?;
     let object_id = id();
-    let key = format!("images/{object_id}.jpg");
-    let r2 = s.r2.as_ref().ok_or(ApiError(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Image storage unavailable".into(),
-    ))?;
-    let public_url = r2.put(&key, bytes).await?;
+    let (key, public_url) = store_image(&s, &object_id, bytes).await?;
+    let local_path = format!("{PREFIX}{object_id}.jpg");
+    let stored_url = public_url.unwrap_or_else(|| local_path.clone());
     let mut tx = s.db.begin().await?;
     sqlx::query("SELECT id FROM users WHERE id=? FOR UPDATE")
         .bind(&u.id)
         .fetch_one(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO media_objects(id,owner_id,object_key,public_url,created_at) VALUES (?,?,?,?,?)")
-        .bind(&object_id).bind(&u.id).bind(&key).bind(&public_url).bind(now()).execute(&mut *tx).await?;
+        .bind(&object_id).bind(&u.id).bind(&key).bind(&stored_url).bind(now()).execute(&mut *tx).await?;
     sqlx::query("UPDATE users SET avatar_url=? WHERE id=?")
-        .bind(&public_url)
+        .bind(&stored_url)
         .bind(&u.id)
         .execute(&mut *tx)
         .await?;
     audit(&mut tx, &u.id, "avatar.update", &u.id, json!({})).await?;
     tx.commit().await?;
-    Ok(Json(json!({"image": format!("{PREFIX}{object_id}.jpg")})))
+    Ok(Json(json!({"image": local_path})))
 }
 
 pub async fn upload_product(
@@ -452,13 +465,9 @@ pub async fn upload_product(
     }
     let bytes = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await?;
     let object_id = id();
-    let key = format!("images/{object_id}.jpg");
-    let r2 = s.r2.as_ref().ok_or(ApiError(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Image storage unavailable".into(),
-    ))?;
-    let public_url = r2.put(&key, bytes).await?;
+    let (key, public_url) = store_image(&s, &object_id, bytes).await?;
     let image = format!("{PREFIX}{object_id}.jpg");
+    let stored_url = public_url.clone().unwrap_or_else(|| image.clone());
     let mut tx = s.db.begin().await?;
     let owner: Option<String> =
         sqlx::query_scalar("SELECT vendor_id FROM products WHERE id=? FOR UPDATE")
@@ -469,10 +478,10 @@ pub async fn upload_product(
         return Err(ApiError::forbidden());
     }
     sqlx::query("INSERT INTO media_objects(id,owner_id,product_id,object_key,public_url,created_at) VALUES (?,?,?,?,?,?)")
-        .bind(&object_id).bind(&u.id).bind(pid).bind(&key).bind(&public_url).bind(now()).execute(&mut *tx).await?;
+        .bind(&object_id).bind(&u.id).bind(pid).bind(&key).bind(&stored_url).bind(now()).execute(&mut *tx).await?;
     sqlx::query("UPDATE products SET image=?,image_url=?,updated_at=? WHERE id=? AND vendor_id=?")
         .bind(&image)
-        .bind(&public_url)
+        .bind(public_url.as_deref())
         .bind(now())
         .bind(pid)
         .bind(&u.id)
@@ -485,6 +494,10 @@ pub async fn upload_product(
     crate::product_photos::replace_cover(&mut tx, pid, &u.id, &object_id, &alt).await?;
     audit(&mut tx, &u.id, "product.photo", &pid.to_string(), json!({})).await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Public,
+        suki_shared::realtime::AppEvent::CatalogUpdated,
+    );
     Ok(Json(json!({"image": image})))
 }
 
@@ -535,6 +548,10 @@ pub async fn change_price(
     )
     .await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Public,
+        suki_shared::realtime::AppEvent::CatalogUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 

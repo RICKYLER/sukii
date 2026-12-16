@@ -218,6 +218,12 @@ pub async fn register(
             .await?;
     }
     tx.commit().await?;
+    if role != Role::Customer {
+        s.notify(
+            realtime::AppTarget::Admins,
+            suki_shared::realtime::AppEvent::AdminQueueUpdated,
+        );
+    }
     Ok(Json(RegistrationResult {
         id: user_id,
         status: status.into(),

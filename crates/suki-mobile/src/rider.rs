@@ -10,7 +10,7 @@ use suki_shared::{
 #[component]
 pub fn RiderDashboard(rider_id: String) -> Element {
     let api = use_context::<Api>();
-    let mut state = use_context::<State>();
+    let state = use_context::<State>();
     let mut filter = use_signal(|| "active");
     let mut search = use_signal(String::new);
     let mut notice = use_signal(String::new);
@@ -34,7 +34,15 @@ pub fn RiderDashboard(rider_id: String) -> Element {
 
     use_future(move || async move {
         loop {
-            delay(15_000).await;
+            delay(30_000).await;
+            orders.restart();
+        }
+    });
+    let mut last_orders_epoch = use_signal(|| (state.orders_epoch)());
+    use_effect(move || {
+        let epoch = (state.orders_epoch)();
+        if epoch != *last_orders_epoch.peek() {
+            last_orders_epoch.set(epoch);
             orders.restart();
         }
     });
@@ -167,8 +175,7 @@ pub fn RiderDashboard(rider_id: String) -> Element {
                             onclick: {
                                 let run_id = active_run.id.clone();
                                 move |_| {
-                                    state.active_order.set(Some(run_id.clone()));
-                                    state.page.set(Page::Orders);
+                                    crate::navigate(state, Page::Orders, Some(run_id.clone()));
                                 }
                             },
                             "Open run"
@@ -228,8 +235,7 @@ pub fn RiderDashboard(rider_id: String) -> Element {
                                 key: "{order.id}",
                                 order: order.clone(),
                                 onopen: move |id: String| {
-                                    state.active_order.set(Some(id));
-                                    state.page.set(Page::Orders);
+                                    crate::navigate(state, Page::Orders, Some(id));
                                 },
                                 onupdated: move |msg: String| {
                                     notice.set(msg);

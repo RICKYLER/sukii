@@ -76,6 +76,22 @@ pub async fn confirm(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &order_id, &u.id).await?;
+    let _ = s
+        .events
+        .send((order_id.clone(), suki_shared::realtime::OrderEvent::Resync));
+    if let Ok(o) = sqlx::query_as::<_, orders::Order>("SELECT * FROM orders WHERE id=?")
+        .bind(&order_id)
+        .fetch_one(&s.db)
+        .await
+    {
+        s.broadcast_order_change(
+            &order_id,
+            &o.customer_id,
+            o.courier_id.as_deref(),
+            o.vendor_id.as_deref(),
+            suki_shared::realtime::OrderEvent::Resync,
+        );
+    }
     Ok(Json(Acknowledged { ok: true }))
 }
 pub async fn categories(State(s): State<App>) -> Result<Json<Vec<String>>> {
@@ -106,6 +122,10 @@ pub async fn add_category(
     )
     .await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Public,
+        suki_shared::realtime::AppEvent::CatalogUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 

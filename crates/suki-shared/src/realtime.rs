@@ -105,6 +105,17 @@ pub enum OrderEvent {
     Resync,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AppEvent {
+    CatalogUpdated,
+    OrderUpdated { order_id: String },
+    MessageReceived { order_id: String },
+    VendorQueueUpdated,
+    AdminQueueUpdated,
+    Resync,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PositionResult {
     pub reported_at: i64,

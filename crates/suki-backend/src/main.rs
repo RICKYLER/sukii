@@ -125,6 +125,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "target/suki-media".into()),
         events: tokio::sync::broadcast::channel(256).0,
+        app_events: tokio::sync::broadcast::channel(256).0,
     });
 
     let listener = tokio::net::TcpListener::bind(
@@ -138,7 +139,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/images"));
     let mut app = router(s).nest_service("/images", tower_http::services::ServeDir::new(images));
     if let Some(preview) = std::env::var_os("SUKI_PREVIEW_DIR") {
-        app = app.fallback_service(tower_http::services::ServeDir::new(preview));
+        let preview_dir = std::path::PathBuf::from(preview);
+        let index_html = preview_dir.join("index.html");
+        for spa_route in [
+            "/market",
+            "/favorites",
+            "/basket",
+            "/orders",
+            "/orders/{id}",
+            "/messages",
+            "/messages/{id}",
+            "/account",
+            "/dashboard",
+        ] {
+            app = app.route_service(spa_route, tower_http::services::ServeFile::new(&index_html));
+        }
+        app = app.fallback_service(tower_http::services::ServeDir::new(preview_dir));
     }
     axum::serve(
         listener,

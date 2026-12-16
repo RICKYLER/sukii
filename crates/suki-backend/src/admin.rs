@@ -45,6 +45,10 @@ pub async fn update_settings(
     sqlx::query("UPDATE settings SET base_fee_centavos=?,per_km_centavos=?,minimum_centavos=?,pickup_lat=?,pickup_lng=?,south=?,north=?,west=?,east=?,max_distance_meters=?,gcash_qr_url=?,chat_retention_days=? WHERE id=1").bind(v.base_fee_centavos).bind(v.per_km_centavos).bind(v.minimum_centavos).bind(v.pickup_lat).bind(v.pickup_lng).bind(v.south).bind(v.north).bind(v.west).bind(v.east).bind(v.max_distance_meters).bind(&v.gcash_qr_url).bind(v.chat_retention_days).execute(&mut *tx).await?;
     audit(&mut tx, &u.id, "settings.update", "1", json!(v)).await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Public,
+        suki_shared::realtime::AppEvent::CatalogUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 pub async fn pending_approvals(
@@ -140,6 +144,10 @@ pub async fn update_user(
     )
     .await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 pub async fn approve(
@@ -211,6 +219,10 @@ async fn decide(
     )
     .await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 

@@ -86,219 +86,282 @@ pub fn Basket() -> Element {
         && quoted.as_ref().is_some_and(|q| q.expires_at > now());
     let quote_api = api.clone();
     rsx! {
-        section { class: "panel", h1 { "Your basket" }
-            if lines.is_empty() { p { "Your basket is empty. Find something fresh at the market." } }
-            for line in lines.iter().cloned() {
-                BasketRow { key: "{line.product_id}", line: line.clone(), editable: allow_edit }
-            }
-            div { class: "line totals", span { "Goods subtotal" } strong { "{peso(subtotal)}" } }
-            if let Some(settings) = settings {
-                p { class: "muted", "Minimum goods order: {peso(settings.minimum_centavos)}. Delivery is separate." }
-            }
-            if !lines.is_empty() {
-                if let Some(weight_grams) = weight_grams {
-                    p { "Estimated weight: {weight_grams} g" }
-                } else {
-                    p { class: "notice", role: "alert", "Basket weight could not be validated. Remove invalid items and try again." }
+        section { class: "orders-page",
+            div { class: "page-title",
+                div {
+                    p { class: "eyebrow", "BASKET & CHECKOUT" }
+                    h1 { "Your basket" }
                 }
-                if !single_vendor { p { class: "notice", "Choose items from one vendor stall per order." } }
-                if !valid_weight { p { class: "notice", "The basket must weigh between 1 g and 100 kg." } }
+                if !lines.is_empty() {
+                    span { class: "pill-tag tnum", "{lines.len()} line(s)" }
+                }
             }
-            if has_changes && allow_edit {
-                p { class: "notice", "The catalog changed. Review affected items before you continue." }
-            }
-        }
-        if !signed_in {
-            section { class: "panel", button { class: "primary", onclick: move |_| state.page.set(Page::Account), "Sign in to check out" } }
-        } else if !customer {
-            section { class: "panel", p { "Checkout is available to customer accounts." } }
-        } else if !lines.is_empty() || pending.is_some() {
-            section { class: "panel",
-                h2 { "Delivery and checkout" }
-                if pending.is_none() {
-                    form {
-                        onsubmit: move |event| {
-                            event.prevent_default();
-                            if busy() { return; }
-                            let (Ok(lat), Ok(lng)) = (latitude().parse::<f64>(), longitude().parse::<f64>()) else {
-                                error.set("Enter valid latitude and longitude.".into());
-                                return;
-                            };
-                            if !lat.is_finite() || !lng.is_finite() {
-                                error.set("Enter valid latitude and longitude.".into());
-                                return;
-                            }
-                            if !subtotal_valid || !single_vendor || !valid_weight || has_changes { return; }
-                            let Some(weight_grams) = weight_grams else {
-                                error.set("Basket weight could not be validated.".into());
-                                return;
-                            };
-                            let destination = WeightedDestination { address: address(), lat, lng, weight_grams };
-                            let api = quote_api.clone();
-                            quote.set(None);
-                            busy.set(true);
-                            error.set(String::new());
-                            spawn(async move {
-                                match api.send(Method::POST, "/quotes/delivery", &destination).await {
-                                    Ok(result) => quote.set(Some(result)),
-                                    Err(failure) => error.set(failure.to_string()),
+            if lines.is_empty() && pending.is_none() {
+                div { class: "empty state-empty",
+                    span { class: "empty-icon", "▱" }
+                    h2 { "Your basket is empty" }
+                    p { "Explore fresh produce, seafood, and pantry staples from Davao stalls." }
+                    button { class: "primary", onclick: move |_| crate::navigate(state, Page::Market, None), "Browse the market" }
+                }
+            } else {
+                div { class: "checkout-grid",
+                    div { style: "display: grid; gap: 1rem;",
+                        section { class: "panel",
+                            div { class: "line", style: "border: 0; padding: 0 0 .5rem;",
+                                h2 { "Items from your stall" }
+                                if let Some(weight_grams) = weight_grams {
+                                    span { class: "pill-tag tnum", "{weight_grams} g est." }
                                 }
-                                busy.set(false);
-                            });
-                        },
-                        fieldset { disabled: !allow_edit,
-                            if !addresses.read().is_empty() {
-                                label { "Saved addresses"
-                                    select { onchange: move |event| {
-                                        if let Some(saved) = addresses.read().iter().find(|saved| saved.id == event.value()) {
-                                            address.set(suki_shared::addresses::display_address_text(&saved.address));
-                                            latitude.set(saved.lat.to_string());
-                                            longitude.set(saved.lng.to_string());
-                                            quote.set(None);
-                                        }
-                                    },
-                                        option { value: "", "Choose an address" }
-                                        for saved in addresses.read().iter() {
-                                            option { key: "{saved.id}", value: "{saved.id}", "{suki_shared::addresses::display_address_text(&saved.label)}" }
-                                        }
+                            }
+                            for line in lines.iter().cloned() {
+                                BasketRow { key: "{line.product_id}", line: line.clone(), editable: allow_edit }
+                            }
+                            div { class: "line totals",
+                                span { "Goods subtotal" }
+                                strong { class: "tnum", "{peso(subtotal)}" }
+                            }
+                            if let Some(settings) = settings {
+                                p { class: "muted", style: "font-size: .84rem; margin-top: .35rem;",
+                                    "Minimum goods order: {peso(settings.minimum_centavos)}. Delivery fee is calculated separately."
+                                }
+                            }
+                            if !lines.is_empty() {
+                                div { class: "actions", style: "margin-top: .65rem;",
+                                    span { class: if minimum_met { "pill-tag ok" } else { "pill-tag warn" },
+                                        if minimum_met { "✓ Minimum met" } else { "Below minimum" }
+                                    }
+                                    span { class: if single_vendor { "pill-tag ok" } else { "pill-tag bad" },
+                                        if single_vendor { "✓ Single stall" } else { "Multiple stalls selected" }
+                                    }
+                                    span { class: if valid_weight { "pill-tag ok" } else { "pill-tag bad" },
+                                        if valid_weight { "✓ Weight within 100 kg" } else { "Invalid basket weight" }
                                     }
                                 }
+                                if weight_grams.is_none() {
+                                    p { class: "notice", role: "alert", "Basket weight could not be validated. Remove invalid items and try again." }
+                                }
+                                if !single_vendor { p { class: "notice", "Choose items from one vendor stall per order." } }
+                                if !valid_weight { p { class: "notice", "The basket must weigh between 1 g and 100 kg." } }
                             }
-                            label { "Davao area preset"
-                                select {
-                                    onchange: move |event| {
-                                        let coords = match event.value().as_str() {
-                                            "poblacion" => Some((7.0731, 125.6128)),
-                                            "bajada" => Some((7.0865, 125.6140)),
-                                            "matina" => Some((7.0566, 125.5880)),
-                                            "maa" => Some((7.0850, 125.5810)),
-                                            "buhangin" => Some((7.1056, 125.6230)),
-                                            "lanang" => Some((7.0994, 125.6373)),
-                                            "toril" => Some((7.0186, 125.4975)),
-                                            _ => None,
+                            if has_changes && allow_edit {
+                                p { class: "notice", "The catalog changed. Review affected items before you continue." }
+                            }
+                        }
+                    }
+                    div { class: "sticky-col",
+                        if !signed_in {
+                            section { class: "panel",
+                                p { class: "eyebrow", "READY TO ORDER?" }
+                                h2 { "Sign in to check out" }
+                                p { class: "muted", "Save delivery addresses, get live quotes, and track your rider." }
+                                button { class: "primary", style: "width: 100%;", onclick: move |_| crate::navigate(state, Page::Account, None), "Sign in to check out" }
+                            }
+                        } else if !customer {
+                            section { class: "panel", p { "Checkout is available to customer accounts." } }
+                        } else if !lines.is_empty() || pending.is_some() {
+                            section { class: "panel",
+                                p { class: "eyebrow", "DELIVERY & PAYMENT" }
+                                h2 { "Delivery and checkout" }
+                                if pending.is_none() {
+                                    form { style: "margin-top: .85rem;",
+                                        onsubmit: move |event| {
+                                            event.prevent_default();
+                                            if busy() { return; }
+                                            let (Ok(lat), Ok(lng)) = (latitude().parse::<f64>(), longitude().parse::<f64>()) else {
+                                                error.set("Enter valid latitude and longitude.".into());
+                                                return;
+                                            };
+                                            if !lat.is_finite() || !lng.is_finite() {
+                                                error.set("Enter valid latitude and longitude.".into());
+                                                return;
+                                            }
+                                            if !subtotal_valid || !single_vendor || !valid_weight || has_changes { return; }
+                                            let Some(weight_grams) = weight_grams else {
+                                                error.set("Basket weight could not be validated.".into());
+                                                return;
+                                            };
+                                            let destination = WeightedDestination { address: address(), lat, lng, weight_grams };
+                                            let api = quote_api.clone();
+                                            quote.set(None);
+                                            busy.set(true);
+                                            error.set(String::new());
+                                            spawn(async move {
+                                                match api.send(Method::POST, "/quotes/delivery", &destination).await {
+                                                    Ok(result) => quote.set(Some(result)),
+                                                    Err(failure) => error.set(failure.to_string()),
+                                                }
+                                                busy.set(false);
+                                            });
+                                        },
+                                        fieldset { disabled: !allow_edit,
+                                            if !addresses.read().is_empty() {
+                                                label { "Saved addresses"
+                                                    select { onchange: move |event| {
+                                                        if let Some(saved) = addresses.read().iter().find(|saved| saved.id == event.value()) {
+                                                            address.set(suki_shared::addresses::display_address_text(&saved.address));
+                                                            latitude.set(saved.lat.to_string());
+                                                            longitude.set(saved.lng.to_string());
+                                                            quote.set(None);
+                                                        }
+                                                    },
+                                                        option { value: "", "Choose an address" }
+                                                        for saved in addresses.read().iter() {
+                                                            option { key: "{saved.id}", value: "{saved.id}", "{suki_shared::addresses::display_address_text(&saved.label)}" }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            label { "Davao area preset"
+                                                select {
+                                                    onchange: move |event| {
+                                                        let coords = match event.value().as_str() {
+                                                            "poblacion" => Some((7.0731, 125.6128)),
+                                                            "bajada" => Some((7.0865, 125.6140)),
+                                                            "matina" => Some((7.0566, 125.5880)),
+                                                            "maa" => Some((7.0850, 125.5810)),
+                                                            "buhangin" => Some((7.1056, 125.6230)),
+                                                            "lanang" => Some((7.0994, 125.6373)),
+                                                            "toril" => Some((7.0186, 125.4975)),
+                                                            _ => None,
+                                                        };
+                                                        if let Some((lat, lng)) = coords {
+                                                            latitude.set(format!("{lat:.5}"));
+                                                            longitude.set(format!("{lng:.5}"));
+                                                            quote.set(None);
+                                                        }
+                                                    },
+                                                    option { value: "", "Choose a Davao area to center map" }
+                                                    option { value: "poblacion", "Poblacion (Downtown Davao)" }
+                                                    option { value: "bajada", "Bajada / J.P. Laurel Ave" }
+                                                    option { value: "matina", "Matina Crossing & Aplaya" }
+                                                    option { value: "maa", "Maa / Diversion Road" }
+                                                    option { value: "buhangin", "Buhangin / Indangan" }
+                                                    option { value: "lanang", "Lanang / Sasa" }
+                                                    option { value: "toril", "Toril Poblacion" }
+                                                }
+                                            }
+                                            label { "Delivery address" input { required: true, minlength: "10", maxlength: "500", placeholder: "Street, barangay, landmark", value: "{address}", oninput: move |e| { address.set(e.value()); quote.set(None); } } }
+                                            div { class: "field-pair",
+                                                label { "Latitude" input { required: true, inputmode: "decimal", placeholder: "7.0644", value: "{latitude}", oninput: move |e| { latitude.set(e.value()); quote.set(None); } } }
+                                                label { "Longitude" input { required: true, inputmode: "decimal", placeholder: "125.6078", value: "{longitude}", oninput: move |e| { longitude.set(e.value()); quote.set(None); } } }
+                                            }
+                                            if let (Ok(plat), Ok(plng)) = (latitude().parse::<f64>(), longitude().parse::<f64>()) {
+                                                if plat.is_finite() && plng.is_finite() {
+                                                    crate::map::PureRustMap {
+                                                        pickup: (suki_shared::delivery::BANKEROHAN_LAT, suki_shared::delivery::BANKEROHAN_LNG),
+                                                        destination: (plat, plng),
+                                                        rider: None,
+                                                    }
+                                                    p { class: "map-legend", "🟠 Bankerohan Pickup   🔴 Your Delivery Pin" }
+                                                }
+                                            }
+                                            button { r#type: "submit", style: "width: 100%;", disabled: !single_vendor || !valid_weight || has_changes, "Get Bankerohan delivery quote" }
+                                        }
+                                    }
+                                    div { style: "margin-top: .9rem; display: grid; gap: .45rem;",
+                                        label { "Payment method" }
+                                        div { class: "segmented-tabs", role: "group", aria_label: "Payment method",
+                                            button {
+                                                r#type: "button",
+                                                disabled: !allow_edit,
+                                                aria_pressed: payment() == PaymentMethod::CashOnDelivery,
+                                                onclick: move |_| payment.set(PaymentMethod::CashOnDelivery),
+                                                "Cash on delivery"
+                                            }
+                                            button {
+                                                r#type: "button",
+                                                disabled: !allow_edit,
+                                                aria_pressed: payment() == PaymentMethod::Gcash,
+                                                onclick: move |_| payment.set(PaymentMethod::Gcash),
+                                                "GCash transfer"
+                                            }
+                                        }
+                                    }
+                                    p { class: "muted", style: "font-size: .8rem; margin-top: .65rem;", "Delivery: ₱85.00 minimum · ₱7.00/km · ₱5.00/kg." }
+                                    if let Some(q) = &quoted {
+                                        div { style: "margin: .65rem 0;",
+                                            div { class: "line", span { "Road distance" } strong { class: "tnum", "{q.distance_meters} m" } }
+                                            div { class: "line", span { "Delivery fee" } strong { class: "tnum", "{peso(q.delivery_fee_centavos)}" } }
+                                            if let Some(total) = subtotal.checked_add(q.delivery_fee_centavos) {
+                                                div { class: "line totals", span { "Estimated total" } strong { class: "tnum", "{peso(total)}" } }
+                                            } else {
+                                                p { role: "alert", "The estimated total exceeds the supported amount." }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    p { "The last order submission may still have gone through. Retry the same request to confirm its result." }
+                                }
+                                if !(error)().is_empty() { p { role: "alert", "{error}" } }
+                                button { class: "primary", style: "width: 100%; margin-top: .5rem;", disabled: busy() || (pending.is_none() && !can_checkout),
+                                    onclick: move |_| {
+                                        if busy() { return; }
+                                        let request = if let Some(existing) = (state.pending)() {
+                                            existing
+                                        } else {
+                                            if !subtotal_valid {
+                                                error.set("Basket subtotal could not be validated.".into());
+                                                return;
+                                            }
+                                            let Some(weight_grams) = weight_grams else {
+                                                error.set("Basket weight could not be validated.".into());
+                                                return;
+                                            };
+                                            let Some(q) = (quote)().filter(|q| q.expires_at > now() && q.weight_grams == Some(weight_grams)) else {
+                                                error.set("The quote expired. Get an updated quote.".into());
+                                                return;
+                                            };
+                                            Checkout {
+                                                quote_id: q.id,
+                                                payment_method: payment(),
+                                                idempotency_key: uuid::Uuid::new_v4().to_string(),
+                                                items: lines.iter().map(|line| CheckoutItem {
+                                                    product_id: line.product_id, quantity_milli: line.quantity_milli,
+                                                    expected_price_centavos: line.price_centavos,
+                                                }).collect(),
+                                            }
                                         };
-                                        if let Some((lat, lng)) = coords {
-                                            latitude.set(format!("{lat:.5}"));
-                                            longitude.set(format!("{lng:.5}"));
-                                            quote.set(None);
-                                        }
+                                        busy.set(true);
+                                        error.set(String::new());
+                                        let api = api.clone();
+                                        spawn(async move {
+                                            if let Err(reason) = api.confirm_sensitive_action().await {
+                                                error.set(reason.to_string());
+                                                busy.set(false);
+                                                return;
+                                            }
+                                            state.pending.set(Some(request.clone()));
+                                            match api.send::<CheckoutResult, _>(Method::POST, "/orders/checkout", &request).await {
+                                                Ok(result) => {
+                                                    state.pending.set(None);
+                                                    state.basket.write().clear();
+                                                    let valid = result.snapshot.as_ref().is_some_and(|snapshot| snapshot.valid_digest_for(&result.id));
+                                                    state.notice.set(if result.snapshot_invalid {
+                                                        "Order already placed. Its checkout receipt failed verification. Contact support before paying."
+                                                    } else if !valid {
+                                                        "Order placed. Open the order to check its checkout receipt."
+                                                    } else { match request.payment_method {
+                                                        PaymentMethod::Gcash => "Order placed. Open the order to see the vendor's GCash number and submit your reference.",
+                                                        PaymentMethod::CashOnDelivery => "Order placed. Pay your rider when your order arrives.",
+                                                    }}.into());
+                                                    crate::navigate(state, Page::Orders, Some(result.id));
+                                                }
+                                                Err(failure) => {
+                                                    if failure.status.is_some_and(|status| (400..500).contains(&status) && status != 401 && status != 403) {
+                                                        state.pending.set(None);
+                                                        quote.set(None);
+                                                    }
+                                                    error.set(failure.to_string());
+                                                }
+                                            }
+                                            busy.set(false);
+                                        });
                                     },
-                                    option { value: "", "Choose a Davao area to center map" }
-                                    option { value: "poblacion", "Poblacion (Downtown Davao)" }
-                                    option { value: "bajada", "Bajada / J.P. Laurel Ave" }
-                                    option { value: "matina", "Matina Crossing & Aplaya" }
-                                    option { value: "maa", "Maa / Diversion Road" }
-                                    option { value: "buhangin", "Buhangin / Indangan" }
-                                    option { value: "lanang", "Lanang / Sasa" }
-                                    option { value: "toril", "Toril Poblacion" }
+                                    if busy() { "Please wait…" } else if pending.is_some() { "Confirm last submission" } else { "Place order" }
                                 }
                             }
-                            label { "Delivery address" input { required: true, minlength: "10", maxlength: "500", value: "{address}", oninput: move |e| { address.set(e.value()); quote.set(None); } } }
-                            div { class: "field-pair",
-                                label { "Latitude" input { required: true, inputmode: "decimal", value: "{latitude}", oninput: move |e| { latitude.set(e.value()); quote.set(None); } } }
-                                label { "Longitude" input { required: true, inputmode: "decimal", value: "{longitude}", oninput: move |e| { longitude.set(e.value()); quote.set(None); } } }
-                            }
-                            if let (Ok(plat), Ok(plng)) = (latitude().parse::<f64>(), longitude().parse::<f64>()) {
-                                if plat.is_finite() && plng.is_finite() {
-                                    crate::map::PureRustMap {
-                                        pickup: (suki_shared::delivery::BANKEROHAN_LAT, suki_shared::delivery::BANKEROHAN_LNG),
-                                        destination: (plat, plng),
-                                        rider: None,
-                                    }
-                                    p { class: "map-legend", "🟠 Bankerohan Pickup   🔴 Your Delivery Pin" }
-                                }
-                            }
-                            button { r#type: "submit", disabled: !single_vendor || !valid_weight || has_changes, "Get Bankerohan delivery quote" }
                         }
                     }
-                    label { "Payment method"
-                        select { disabled: !allow_edit, value: payment().as_str(), onchange: move |e| {
-                            payment.set(if e.value() == "gcash" { PaymentMethod::Gcash } else { PaymentMethod::CashOnDelivery });
-                        },
-                            option { value: "cash_on_delivery", "Cash on delivery" }
-                            option { value: "gcash", "GCash transfer to vendor" }
-                        }
-                    }
-                    p { class: "muted", "Delivery: ₱85.00 minimum · ₱7.00/km · ₱5.00/kg." }
-                    if let Some(q) = &quoted {
-                        div { class: "line", span { "Road distance" } strong { "{q.distance_meters} m" } }
-                        div { class: "line", span { "Delivery fee" } strong { "{peso(q.delivery_fee_centavos)}" } }
-                        if let Some(total) = subtotal.checked_add(q.delivery_fee_centavos) {
-                            div { class: "line totals", span { "Estimated total" } strong { "{peso(total)}" } }
-                        } else {
-                            p { role: "alert", "The estimated total exceeds the supported amount." }
-                        }
-                    }
-                } else {
-                    p { "The last order submission may still have gone through. Retry the same request to confirm its result." }
-                }
-                if !(error)().is_empty() { p { role: "alert", "{error}" } }
-                button { class: "primary", disabled: busy() || (pending.is_none() && !can_checkout),
-                    onclick: move |_| {
-                        if busy() { return; }
-                        let request = if let Some(existing) = (state.pending)() {
-                            existing
-                        } else {
-                            if !subtotal_valid {
-                                error.set("Basket subtotal could not be validated.".into());
-                                return;
-                            }
-                            let Some(weight_grams) = weight_grams else {
-                                error.set("Basket weight could not be validated.".into());
-                                return;
-                            };
-                            let Some(q) = (quote)().filter(|q| q.expires_at > now() && q.weight_grams == Some(weight_grams)) else {
-                                error.set("The quote expired. Get an updated quote.".into());
-                                return;
-                            };
-                            Checkout {
-                                quote_id: q.id,
-                                payment_method: payment(),
-                                idempotency_key: uuid::Uuid::new_v4().to_string(),
-                                items: lines.iter().map(|line| CheckoutItem {
-                                    product_id: line.product_id, quantity_milli: line.quantity_milli,
-                                    expected_price_centavos: line.price_centavos,
-                                }).collect(),
-                            }
-                        };
-                        busy.set(true);
-                        error.set(String::new());
-                        let api = api.clone();
-                        spawn(async move {
-                            if let Err(reason) = api.confirm_sensitive_action().await {
-                                error.set(reason.to_string());
-                                busy.set(false);
-                                return;
-                            }
-                            state.pending.set(Some(request.clone()));
-                            match api.send::<CheckoutResult, _>(Method::POST, "/orders/checkout", &request).await {
-                                Ok(result) => {
-                                    state.pending.set(None);
-                                    state.basket.write().clear();
-                                    let valid = result.snapshot.as_ref().is_some_and(|snapshot| snapshot.valid_digest_for(&result.id));
-                                    state.active_order.set(Some(result.id));
-                                    state.notice.set(if result.snapshot_invalid {
-                                        "Order already placed. Its checkout receipt failed verification. Contact support before paying."
-                                    } else if !valid {
-                                        "Order placed. Open the order to check its checkout receipt."
-                                    } else { match request.payment_method {
-                                        PaymentMethod::Gcash => "Order placed. Open the order to see the vendor's GCash number and submit your reference.",
-                                        PaymentMethod::CashOnDelivery => "Order placed. Pay your rider when your order arrives.",
-                                    }}.into());
-                                    state.page.set(Page::Orders);
-                                }
-                                Err(failure) => {
-                                    if failure.status.is_some_and(|status| (400..500).contains(&status) && status != 401 && status != 403) {
-                                        state.pending.set(None);
-                                        quote.set(None);
-                                    }
-                                    error.set(failure.to_string());
-                                }
-                            }
-                            busy.set(false);
-                        });
-                    },
-                    if busy() { "Please wait…" } else if pending.is_some() { "Confirm last submission" } else { "Place order" }
                 }
             }
         }

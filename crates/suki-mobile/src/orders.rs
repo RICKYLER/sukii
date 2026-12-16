@@ -22,7 +22,7 @@ use suki_shared::{
 #[component]
 pub fn OrderList(messages_only: bool) -> Element {
     let api = use_context::<Api>();
-    let mut state = use_context::<State>();
+    let state = use_context::<State>();
     let mut orders = use_signal(Vec::<Order>::new);
     let mut error = use_signal(String::new);
     let mut loading = use_signal(|| true);
@@ -35,26 +35,40 @@ pub fn OrderList(messages_only: bool) -> Element {
         .as_ref()
         .is_some_and(|u| u.has_role(Role::Rider));
     let list_api = api.clone();
-    let refresh = move || {
+    let load = move |silent: bool| {
         let api = list_api.clone();
         spawn(async move {
-            loading.set(true);
+            if !silent {
+                loading.set(true);
+            }
             match api.get("/orders").await {
                 Ok(items) => {
                     orders.set(items);
                     error.set(String::new());
                 }
-                Err(failure) => error.set(failure.to_string()),
+                Err(failure) if !silent => error.set(failure.to_string()),
+                Err(_) => {}
             }
             loading.set(false);
         });
     };
-    let first = refresh.clone();
+    let first = load.clone();
     use_effect(move || {
         if state.account.read().is_some() {
-            first();
+            first(false);
         } else {
             loading.set(false);
+        }
+    });
+    let sync_load = load.clone();
+    let mut last_orders_epoch = use_signal(|| (state.orders_epoch)());
+    use_effect(move || {
+        let epoch = (state.orders_epoch)();
+        if epoch > *last_orders_epoch.peek() {
+            last_orders_epoch.set(epoch);
+            if state.account.peek().is_some() {
+                sync_load(true);
+            }
         }
     });
     let term = search().trim().to_lowercase();
@@ -83,14 +97,25 @@ pub fn OrderList(messages_only: bool) -> Element {
                 div { p { class: "eyebrow", if messages_only { "KEEP IN TOUCH" } else { "YOUR MARKET JOURNEY" } }
                     h1 { if messages_only { "Messages" } else if rider { "Assigned deliveries" } else { "My orders" } }
                 }
-                if signed_in { button { class: "quiet refresh-link", disabled: loading(), onclick: move |_| refresh(), "Refresh ↻" } }
+                if signed_in {
+                    div { class: "actions",
+                        if (state.live_connected)() {
+                            span {
+                                class: "badge",
+                                style: "margin: 0; font-size: .72rem; padding: .22rem .55rem;",
+                                "Live"
+                            }
+                        }
+                        button { class: "quiet refresh-link", disabled: loading(), onclick: move |_| load(false), "Refresh ↻" }
+                    }
+                }
             }
             if messages_only { p { class: "page-description", "Choose an order to open its conversation with the people helping you." } }
             if !signed_in {
                 div { class: "empty state-empty", span { class: "empty-icon", if messages_only { "✉" } else { "▤" } }
                     h2 { "Let’s get you signed in" }
                     p { if messages_only { "Your order conversations will appear here." } else { "Sign in to see your orders and follow their progress." } }
-                    button { class: "primary", onclick: move |_| state.page.set(crate::Page::Account), "Sign in" }
+                    button { class: "primary", onclick: move |_| crate::navigate(state, crate::Page::Account, None), "Sign in" }
                 }
             } else if loading() {
                 p { class: "empty", "Loading orders…" }
@@ -111,13 +136,13 @@ pub fn OrderList(messages_only: bool) -> Element {
                     div { class: "empty state-empty", span { class: "empty-icon", if messages_only { "✉" } else { "▤" } }
                         h2 { if messages_only { "No conversations yet" } else { "Nothing here yet" } }
                         p { if messages_only { "When you place an order, you can chat with your market team here." } else { "Your orders will appear here as they make their way to you." } }
-                        if !rider && !messages_only { button { class: "primary", onclick: move |_| state.page.set(crate::Page::Market), "Explore the market" } }
+                        if !rider && !messages_only { button { class: "primary", onclick: move |_| crate::navigate(state, crate::Page::Market, None), "Explore the market" } }
                     }
                 } else {
                     div { class: "order-cards",
                         for order in visible {
                             button { class: "order-link", key: "{order.id}",
-                                onclick: move |_| state.active_order.set(Some(order.id.clone())),
+                                onclick: move |_| crate::navigate(state, (state.page)(), Some(order.id.clone())),
                                 span { class: "order-mark", if messages_only { "✉" } else { "▤" } }
                                 span { class: "order-copy", strong { "Order {short(&order.id)}" } small { "{label(&order.status)}" } }
                                 if !messages_only { strong { class: "order-total", "{peso(order.estimated_total_centavos)}" } }
@@ -134,12 +159,12 @@ pub fn OrderList(messages_only: bool) -> Element {
 #[component]
 pub fn OrderScreen(id: String) -> Element {
     let api = use_context::<Api>();
-    let mut state = use_context::<State>();
+    let state = use_context::<State>();
     let detail = use_signal(|| None::<OrderDetail>);
     let mut messages = use_signal(Vec::<ChatMessage>::new);
     let mut location = use_signal(|| None::<CourierLocation>);
     let mut connection = use_signal(|| "Connecting…");
-    let problem = use_signal(String::new);
+    let mut problem = use_signal(String::new);
     let path = format!("/orders/{id}");
     let stream_path = path.clone();
     let stream_api = api.clone();
@@ -152,6 +177,9 @@ pub fn OrderScreen(id: String) -> Element {
             let mut backoff = 1000;
             loop {
                 connection.set("Connecting…");
+                if state.account.peek().is_some() {
+                    let _ = api.ensure_fresh_session().await;
+                }
                 let mut events = api.events(&id);
                 match snapshot(&api, &path, detail, location, problem).await {
                     Access::Denied => {
@@ -185,8 +213,13 @@ pub fn OrderScreen(id: String) -> Element {
                                 backoff = 1000;
                             }
                             match event {
-                                OrderEvent::Message { .. } => {
-                                    catch_up(&api, &path, &mut cursor, messages, problem).await
+                                OrderEvent::Message { message } => {
+                                    if push_chat_message(messages, Some(&mut cursor), *message)
+                                        .is_err()
+                                    {
+                                        problem
+                                            .set("Chat message failed its integrity check.".into());
+                                    }
                                 }
                                 OrderEvent::Location(position) => {
                                     if detail
@@ -249,175 +282,190 @@ pub fn OrderScreen(id: String) -> Element {
             )
         })
         .unwrap_or_default();
+    let back_label = if (state.page)() == crate::Page::Messages {
+        "← Back to messages"
+    } else {
+        "← All orders"
+    };
     rsx! {
         div { class: "{shell_class}",
-        button { class: "quiet rider-back-btn", onclick: move |_| state.active_order.set(None), "← All orders" }
+        button { class: "quiet rider-back-btn", onclick: move |_| crate::navigate(state, (state.page)(), None), "{back_label}" }
         if !(problem)().is_empty() { p { class: "notice", role: "alert", "{problem}" } }
         if let Some(data) = data {
-            if is_rider_only {
-                section { class: "panel rider-order-summary",
-                    div { class: "rider-card-top",
-                        span { class: "rider-order-code", "ORDER #{short(&data.order.id)}" }
-                        strong { class: "badge", "{label(&data.order.status)}" }
-                    }
-                    h1 { class: "rider-order-title", "{suki_shared::addresses::display_address_text(&data.order.address)}" }
-                    div { class: "rider-meta",
-                        if data.order.is_cod() && data.order.payment_status == "cod_pending" {
-                            span { class: "rider-meta-chip rider-meta-chip--cod", "Collect {peso(rider_total_due)} cash" }
-                        } else if data.order.is_cod() {
-                            span { class: "rider-meta-chip rider-meta-chip--paid", "COD collected" }
-                        } else if data.order.payment_status == "paid" {
-                            span { class: "rider-meta-chip rider-meta-chip--paid", "Prepaid · GCash" }
-                        } else {
-                            span { class: "rider-meta-chip", "GCash · {label(&data.order.payment_status)}" }
+            div { class: "order-detail-grid",
+                div { style: "display: grid; gap: 1rem;",
+                    if is_rider_only {
+                        section { class: "panel rider-order-summary",
+                            div { class: "rider-card-top",
+                                span { class: "rider-order-code", "ORDER #{short(&data.order.id)}" }
+                                strong { class: "badge", "{label(&data.order.status)}" }
+                            }
+                            h1 { class: "rider-order-title", "{suki_shared::addresses::display_address_text(&data.order.address)}" }
+                            div { class: "rider-meta",
+                                if data.order.is_cod() && data.order.payment_status == "cod_pending" {
+                                    span { class: "rider-meta-chip rider-meta-chip--cod", "Collect {peso(rider_total_due)} cash" }
+                                } else if data.order.is_cod() {
+                                    span { class: "rider-meta-chip rider-meta-chip--paid", "COD collected" }
+                                } else if data.order.payment_status == "paid" {
+                                    span { class: "rider-meta-chip rider-meta-chip--paid", "Prepaid · GCash" }
+                                } else {
+                                    span { class: "rider-meta-chip", "GCash · {label(&data.order.payment_status)}" }
+                                }
+                                span { class: "rider-meta-chip", "{data.order.distance_meters as f64 / 1000.0:.1} km" }
+                                span { class: "rider-meta-chip rider-meta-chip--total", "Total {peso(rider_total_due)}" }
+                            }
+                            div { class: "rider-summary-actions",
+                                a {
+                                    class: "rider-nav-btn",
+                                    href: "{rider_nav_url}",
+                                    target: "_blank",
+                                    rel: "noopener noreferrer",
+                                    "Navigate in Maps"
+                                }
+                            }
                         }
-                        span { class: "rider-meta-chip", "{data.order.distance_meters as f64 / 1000.0:.1} km" }
-                        span { class: "rider-meta-chip rider-meta-chip--total", "Total {peso(rider_total_due)}" }
-                    }
-                    div { class: "rider-summary-actions",
-                        a {
-                            class: "rider-nav-btn",
-                            href: "{rider_nav_url}",
-                            target: "_blank",
-                            rel: "noopener noreferrer",
-                            "Navigate in Maps"
+                        if let Some(account) = user.clone() {
+                            crate::staff::StaffOrder { data: data.clone(), account, detail }
+                        }
+                        if user.as_ref().is_some_and(|u| {
+                            data.order.courier_id.as_deref() == Some(&u.id)
+                                && !matches!(data.order.status.as_str(), "delivered" | "completed" | "canceled")
+                        }) {
+                            crate::tracking::LiveMap { order: data.order.clone(), location }
+                        }
+                        if data.order.status == "out_for_delivery"
+                            && user.as_ref().is_some_and(|u| data.order.courier_id.as_deref() == Some(&u.id))
+                        {
+                            section { class: "panel rider-gps-panel",
+                                div { class: "line",
+                                    h2 { "Live courier GPS" }
+                                    small { "{connection}" }
+                                }
+                                if let Some(position) = position.clone() {
+                                    p { class: "muted", "Last pin: {position.lat:.5}, {position.lng:.5} · {davao_date(position.reported_at)}"
+                                        if now() - position.reported_at > 15 { " (stale)" }
+                                    }
+                                } else {
+                                    p { class: "muted", "Waiting for your first GPS broadcast." }
+                                }
+                                CourierReport { path: path.clone() }
+                            }
+                        }
+                    } else {
+                        section { class: "panel",
+                            p { class: "eyebrow", "MARKET ORDER" }
+                            div { class: "line", style: "border: 0; padding: 0;",
+                                h1 { "Order {short(&data.order.id)}" }
+                                strong { class: "badge", style: "margin: 0;", "{label(&data.order.status)}" }
+                            }
+                            if data.snapshot.is_none() {
+                                p { class: "muted", "{suki_shared::addresses::display_address_text(&data.order.address)}" }
+                                for item in data.items.iter() {
+                                    div { class: "line", key: "{item.id}",
+                                        span { "{item.name} × {quantity(item.quantity_milli)} {item.unit}" }
+                                        strong { class: "tnum", "{peso(item.estimated_cost_centavos)}" }
+                                    }
+                                }
+                                div { class: "line", span { "Estimated goods" } strong { class: "tnum", "{peso(data.order.goods_subtotal_centavos)}" } }
+                                div { class: "line", span { "Delivery" } strong { class: "tnum", "{peso(data.order.delivery_fee_centavos)}" } }
+                                div { class: "line totals", span { "Estimated total" } strong { class: "tnum", "{peso(data.order.estimated_total_centavos)}" } }
+                            }
+                            if let Some(final_goods) = data.order.final_goods_centavos {
+                                p { class: "tnum", "Final goods: {peso(final_goods)}" }
+                            }
                         }
                     }
-                }
-                if let Some(account) = user.clone() {
-                    crate::staff::StaffOrder { data: data.clone(), account, detail }
-                }
-                if user.as_ref().is_some_and(|u| {
-                    data.order.courier_id.as_deref() == Some(&u.id)
-                        && !matches!(data.order.status.as_str(), "delivered" | "completed" | "canceled")
-                }) {
-                    crate::tracking::LiveMap { order: data.order.clone(), location }
-                }
-                if data.order.status == "out_for_delivery"
-                    && user.as_ref().is_some_and(|u| data.order.courier_id.as_deref() == Some(&u.id))
-                {
-                    section { class: "panel rider-gps-panel",
-                        div { class: "line",
-                            h2 { "Live courier GPS" }
-                            small { "{connection}" }
-                        }
-                        if let Some(position) = position.clone() {
-                            p { class: "muted", "Last pin: {position.lat:.5}, {position.lng:.5} · {davao_date(position.reported_at)}"
-                                if now() - position.reported_at > 15 { " (stale)" }
+                    if let Some(snapshot) = &data.snapshot {
+                        if is_rider_only {
+                            details { class: "panel rider-disclosure",
+                                summary { "Order items & checkout receipt ({data.items.len()} items)" }
+                                CheckoutReceipt { snapshot: snapshot.clone(), order_id: data.order.id.clone(), payment_status: data.order.payment_status.clone() }
                             }
                         } else {
-                            p { class: "muted", "Waiting for your first GPS broadcast." }
-                        }
-                        CourierReport { path: path.clone() }
-                    }
-                }
-            }
-            if !is_rider_only {
-                section { class: "panel",
-                    p { class: "eyebrow", "MARKET ORDER" }
-                    h1 { "Order {short(&data.order.id)}" }
-                    strong { class: "badge", "{label(&data.order.status)}" }
-                    if data.snapshot.is_none() {
-                    p { "{suki_shared::addresses::display_address_text(&data.order.address)}" }
-                    for item in data.items.iter() {
-                        div { class: "line", key: "{item.id}",
-                            span { "{item.name} × {quantity(item.quantity_milli)} {item.unit}" }
-                            strong { "{peso(item.estimated_cost_centavos)}" }
+                            CheckoutReceipt { snapshot: snapshot.clone(), order_id: data.order.id.clone(), payment_status: data.order.payment_status.clone() }
                         }
                     }
-                    div { class: "line", span { "Estimated goods" } strong { "{peso(data.order.goods_subtotal_centavos)}" } }
-                    div { class: "line", span { "Delivery" } strong { "{peso(data.order.delivery_fee_centavos)}" } }
-                    div { class: "line totals", span { "Estimated total" } strong { "{peso(data.order.estimated_total_centavos)}" } }
+                    if !is_rider_only {
+                        Payment { data: data.clone(), path: path.clone(), detail }
                     }
-                    if let Some(final_goods) = data.order.final_goods_centavos {
-                        p { "Final goods: {peso(final_goods)}" }
+                    if user.as_ref().is_some_and(|account| account.has_role(Role::Customer)) {
+                        OrderEvidenceUpload { order_id: data.order.id.clone() }
                     }
-                }
-            }
-            if let Some(snapshot) = &data.snapshot {
-                if is_rider_only {
-                    details { class: "panel rider-disclosure",
-                        summary { "Order items & checkout receipt ({data.items.len()} items)" }
-                        CheckoutReceipt { snapshot: snapshot.clone(), order_id: data.order.id.clone(), payment_status: data.order.payment_status.clone() }
+                    if !is_rider_only
+                        && let Some(account) = user.clone().filter(|u| u.has_role(Role::Admin) || u.has_role(Role::Rider))
+                    {
+                        crate::staff::StaffOrder { data: data.clone(), account, detail }
                     }
-                } else {
-                    CheckoutReceipt { snapshot: snapshot.clone(), order_id: data.order.id.clone(), payment_status: data.order.payment_status.clone() }
-                }
-            }
-            if !is_rider_only {
-                Payment { data: data.clone(), path: path.clone(), detail }
-            }
-            if user.as_ref().is_some_and(|account| account.has_role(Role::Customer)) {
-                OrderEvidenceUpload { order_id: data.order.id.clone() }
-            }
-            if !is_rider_only {
-                if let Some(account) = user.clone().filter(|u| u.has_role(Role::Admin) || u.has_role(Role::Rider)) {
-                    crate::staff::StaffOrder { data: data.clone(), account, detail }
-                }
-            }
-            if user.as_ref().is_some_and(|u| u.has_role(Role::Customer))
-                && matches!(data.order.status.as_str(), "awaiting_payment" | "payment_verification" | "paid" | "confirmed")
-                && !data.payments.iter().any(|p| p.status == "under_verification")
-            {
-                CancelOrder { path: path.clone(), detail }
-            }
-            if user.as_ref().is_some_and(|u| u.has_role(Role::Customer)) {
-                for row in data.adjustments.iter().filter(|row| row.3 == "pending") {
-                    Approval { key: "{row.0}", detail, path: path.clone(),
-                        endpoint: format!("{path}/adjustments/{}", row.0),
-                        title: format!("Spending approval: {}", peso(row.1)), description: row.2.clone() }
-                }
-                for row in data.substitutions.iter().filter(|row| row.5 == "pending") {
-                    Approval { key: "{row.0}", detail, path: path.clone(),
-                        endpoint: format!("{path}/substitutions/{}", row.0),
-                        title: format!("Substitute: {}", row.2),
-                        description: format!("{} at {} per unit", quantity(row.3), peso(row.4)) }
-                }
-            }
-            if is_rider_only {
-                details { class: "panel rider-disclosure",
-                    summary { "Delivery timeline ({data.history.len()} events)" }
-                    ol { class: "timeline",
-                        for (index, (status, _, timestamp)) in data.history.iter().enumerate() {
-                            li { key: "{index}", strong { "{label(status)}" } " · {davao_date(*timestamp)}" }
+                    if user.as_ref().is_some_and(|u| u.has_role(Role::Customer))
+                        && matches!(data.order.status.as_str(), "awaiting_payment" | "payment_verification" | "paid" | "confirmed")
+                        && !data.payments.iter().any(|p| p.status == "under_verification")
+                    {
+                        CancelOrder { path: path.clone(), detail }
+                    }
+                    if user.as_ref().is_some_and(|u| u.has_role(Role::Customer)) {
+                        for row in data.adjustments.iter().filter(|row| row.3 == "pending") {
+                            Approval { key: "{row.0}", detail, path: path.clone(),
+                                endpoint: format!("{path}/adjustments/{}", row.0),
+                                title: format!("Spending approval: {}", peso(row.1)), description: row.2.clone() }
+                        }
+                        for row in data.substitutions.iter().filter(|row| row.5 == "pending") {
+                            Approval { key: "{row.0}", detail, path: path.clone(),
+                                endpoint: format!("{path}/substitutions/{}", row.0),
+                                title: format!("Substitute: {}", row.2),
+                                description: format!("{} at {} per unit", quantity(row.3), peso(row.4)) }
                         }
                     }
-                }
-            } else {
-                section { class: "panel",
-                    div { class: "line", h2 { "Delivery timeline" } small { "{connection}" } }
-                    ol { class: "timeline",
-                        for (index, (status, _, timestamp)) in data.history.iter().enumerate() {
-                            li { key: "{index}", strong { "{label(status)}" } " · {davao_date(*timestamp)}" }
-                        }
-                    }
-                    if data.order.status == "out_for_delivery" {
-                        if let Some(position) = position {
-                            p { "Courier location: {position.lat:.5}, {position.lng:.5}" }
-                            p { class: "muted", "Reported {davao_date(position.reported_at)}"
-                                if now() - position.reported_at > 15 { " · Last report is stale" }
+                    if is_rider_only {
+                        details { class: "panel rider-disclosure",
+                            summary { "Delivery timeline ({data.history.len()} events)" }
+                            ol { class: "timeline",
+                                for (index, (status, _, timestamp)) in data.history.iter().enumerate() {
+                                    li { key: "{index}", strong { "{label(status)}" } small { class: "muted", " · {davao_date(*timestamp)}" } }
+                                }
                             }
-                        } else {
-                            p { "Waiting for a courier location report." }
                         }
-                        if user.as_ref().is_some_and(|u| data.order.courier_id.as_deref() == Some(&u.id) && (u.has_role(Role::Rider) || u.has_role(Role::Admin))) {
-                            CourierReport { path: path.clone() }
+                    } else {
+                        section { class: "panel",
+                            div { class: "line", style: "border: 0; padding: 0;",
+                                h2 { "Delivery timeline" }
+                                span { class: if connection() == "Live" { "pill-tag ok" } else { "pill-tag warn" }, "{connection}" }
+                            }
+                            ol { class: "timeline",
+                                for (index, (status, _, timestamp)) in data.history.iter().enumerate() {
+                                    li { key: "{index}", strong { "{label(status)}" } small { class: "muted", " · {davao_date(*timestamp)}" } }
+                                }
+                            }
+                            if data.order.status == "out_for_delivery" {
+                                if let Some(position) = position {
+                                    p { class: "tnum", "Courier location: {position.lat:.5}, {position.lng:.5}" }
+                                    p { class: "muted", "Reported {davao_date(position.reported_at)}"
+                                        if now() - position.reported_at > 15 { " · Last report is stale" }
+                                    }
+                                } else {
+                                    p { class: "muted", "Waiting for a courier location report." }
+                                }
+                                if user.as_ref().is_some_and(|u| data.order.courier_id.as_deref() == Some(&u.id) && (u.has_role(Role::Rider) || u.has_role(Role::Admin))) {
+                                    CourierReport { path: path.clone() }
+                                }
+                            }
                         }
                     }
+                    if !is_rider_only && user.as_ref().is_some_and(|u| {
+                        (u.has_role(Role::Customer) && data.order.status == "out_for_delivery")
+                            || (u.has_role(Role::Rider)
+                                && data.order.courier_id.as_deref() == Some(&u.id)
+                                && !matches!(data.order.status.as_str(), "delivered" | "completed" | "canceled"))
+                    }) {
+                        crate::tracking::LiveMap { order: data.order.clone(), location }
+                    }
+                    if user.as_ref().is_some_and(|u| u.has_role(Role::Customer)) && matches!(data.order.status.as_str(), "delivered" | "completed") && data.order.delivered_at.is_some() {
+                        crate::tracking::Reviews { order: data.order.clone() }
+                    }
+                }
+                div { class: "sticky-col",
+                    Chat { path, messages, status: connection().to_string() }
                 }
             }
-            if !is_rider_only && user.as_ref().is_some_and(|u| {
-                u.has_role(Role::Customer) && data.order.status == "out_for_delivery"
-                    || (u.has_role(Role::Rider)
-                        && data.order.courier_id.as_deref() == Some(&u.id)
-                        && !matches!(data.order.status.as_str(), "delivered" | "completed" | "canceled"))
-            }) {
-                crate::tracking::LiveMap { order: data.order.clone(), location }
-            }
-            if user.as_ref().is_some_and(|u| u.has_role(Role::Customer)) && matches!(data.order.status.as_str(), "delivered" | "completed") && data.order.delivered_at.is_some() {
-                crate::tracking::Reviews { order: data.order.clone() }
-            }
-            Chat { path, messages }
         } else if (problem)().is_empty() {
             p { "Loading order…" }
         }
@@ -486,8 +534,15 @@ fn OrderEvidenceUpload(order_id: String) -> Element {
                 label { "What happened? (optional)"
                     textarea { maxlength: "500", value: "{caption}", oninput: move |event| caption.set(event.value()) }
                 }
-                label { "Evidence photo"
-                    input { r#type: "file", accept: "image/jpeg,image/png,image/webp", onchange: move |event| {
+                label { class: "file-trigger",
+                    span {
+                        if let Some(ref selected) = photo() {
+                            "✓ {selected.name()} · click to replace"
+                        } else {
+                            "↑ Choose evidence photo (JPEG, PNG, WebP · max 5 MiB)"
+                        }
+                    }
+                    input { class: "sr-file-input", r#type: "file", accept: "image/jpeg,image/png,image/webp", onchange: move |event| {
                         let selected = event.files().into_iter().next();
                         if selected.as_ref().is_some_and(|file| file.size() > suki_shared::catalog::MAX_PHOTO_BYTES as u64) {
                             photo.set(None);
@@ -556,6 +611,81 @@ async fn snapshot(
     }
 }
 
+pub(crate) fn push_chat_message(
+    mut messages: Signal<Vec<ChatMessage>>,
+    cursor: Option<&mut i64>,
+    message: ChatMessage,
+) -> Result<(), &'static str> {
+    if !message.is_legacy() && !message.valid_digest() {
+        return Err("Chat message failed its integrity check.");
+    }
+    if let Some(c) = cursor {
+        *c = (*c).max(message.id);
+    }
+    let mut list = messages.write();
+    if list.iter().any(|existing| existing.id == message.id) {
+        return Ok(());
+    }
+    let needs_sort = list.last().is_some_and(|last| last.id > message.id);
+    list.push(message);
+    if needs_sort {
+        list.sort_by_key(|m| m.id);
+    }
+    Ok(())
+}
+
+pub(crate) async fn run_order_chat_stream(
+    api: Api,
+    id: String,
+    messages: Signal<Vec<ChatMessage>>,
+    mut connection: Signal<&'static str>,
+    mut problem: Signal<String>,
+) {
+    let path = format!("/orders/{id}");
+    let mut cursor = 0;
+    let mut backoff = 1000;
+    loop {
+        connection.set("Connecting…");
+        let _ = api.ensure_fresh_session().await;
+        let mut events = api.events(&id);
+        catch_up(&api, &path, &mut cursor, messages, problem).await;
+        let mut tick = Box::pin(delay(10_000).fuse());
+        loop {
+            let next = events.next().fuse();
+            futures_util::pin_mut!(next);
+            let event = futures_util::select! {
+                item = next => item,
+                () = tick => Some(Live::Event(OrderEvent::Resync)),
+            };
+            let Some(event) = event else {
+                break;
+            };
+            match event {
+                Live::Connected => {
+                    connection.set("Live");
+                    backoff = 1000;
+                    catch_up(&api, &path, &mut cursor, messages, problem).await;
+                }
+                Live::Event(OrderEvent::Message { message }) => {
+                    connection.set("Live");
+                    backoff = 1000;
+                    if let Err(msg) = push_chat_message(messages, Some(&mut cursor), *message) {
+                        problem.set(msg.into());
+                    }
+                }
+                Live::Event(OrderEvent::Resync | OrderEvent::Status { .. }) => {
+                    catch_up(&api, &path, &mut cursor, messages, problem).await;
+                    tick = Box::pin(delay(10_000).fuse());
+                }
+                Live::Event(OrderEvent::Location(_)) => {}
+            }
+        }
+        connection.set("Reconnecting…");
+        delay(backoff).await;
+        backoff = (backoff * 2).min(15_000);
+    }
+}
+
 pub(crate) async fn catch_up(
     api: &Api,
     path: &str,
@@ -569,14 +699,12 @@ pub(crate) async fn catch_up(
             .await
         {
             Ok(page) => {
-                if page.iter().any(|m| !m.is_legacy() && !m.valid_digest()) {
-                    problem.set("Chat message failed its integrity check.".into());
-                    break;
-                }
                 let count = page.len();
-                if let Some(last) = page.last() {
-                    *cursor = last.id;
-                    messages.write().extend(page);
+                for msg in page {
+                    if let Err(err) = push_chat_message(messages, Some(cursor), msg) {
+                        problem.set(err.into());
+                        return;
+                    }
                 }
                 if count < 200 {
                     break;
@@ -594,7 +722,7 @@ pub(crate) async fn catch_up(
 }
 
 #[component]
-pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>) -> Element {
+pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>, status: String) -> Element {
     let api = use_context::<Api>();
     let state = use_context::<State>();
     let mut text = use_signal(String::new);
@@ -605,14 +733,36 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>) -> Element 
         .read()
         .as_ref()
         .is_some_and(|u| u.has_role(Role::Rider));
+    let mut last_count = use_signal(|| 0_usize);
+    let current_user_id = state.account.read().as_ref().map(|a| a.id.clone());
+    use_effect(move || {
+        let count = messages.read().len();
+        if count != *last_count.peek() {
+            last_count.set(count);
+            document::eval(
+                "document.querySelectorAll('.chat').forEach(el => { el.scrollTop = el.scrollHeight; });",
+            );
+        }
+    });
     rsx! {
         section { class: "panel",
-            h2 { "Order chat" }
+            div { class: "line", style: "border: 0; padding: 0; margin-bottom: .65rem;",
+                div {
+                    p { class: "eyebrow", style: "margin-bottom: .15rem;", "LIVE CONVERSATION" }
+                    h2 { style: "margin: 0;", "Order chat" }
+                }
+                span {
+                    class: if status == "Live" { "pill-tag ok" } else { "pill-tag warn" },
+                    "{status}"
+                }
+            }
             div { class: "chat", role: "log",
-                if messages.read().is_empty() { p { "No messages yet." } }
+                if messages.read().is_empty() { p { class: "muted", "No messages yet. Say hello to coordinate your order." } }
                 for message in messages.read().iter() {
-                    article { key: "{message.id}",
-                        strong { "{message.sender_name} · " if message.sender_role == "courier" { "rider" } else { "{message.sender_role}" } } small { "{davao_date(message.created_at)}" }
+                    article {
+                        key: "{message.id}",
+                        class: if current_user_id.as_deref() == Some(message.sender_id.as_str()) { "self" } else { "" },
+                        strong { "{message.sender_name} · " if message.sender_role == "courier" { "rider" } else { "{message.sender_role}" } } small { class: "muted", "{davao_date(message.created_at)}" }
                         p { "{message.content}" }
                         if message.is_legacy() { small { "Historical message · no integrity hash" } }
                     }
@@ -641,6 +791,12 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>) -> Element 
                 let endpoint = format!("{path}/messages");
                 spawn(async move {
                     match api.send::<OrderEvent, _>(Method::POST, &endpoint, &body).await {
+                        Ok(OrderEvent::Message { message }) => {
+                            text.set(String::new());
+                            if let Err(msg) = push_chat_message(messages, None, *message) {
+                                error.set(msg.into());
+                            }
+                        }
                         Ok(_) => text.set(String::new()),
                         Err(failure) => error.set(failure.to_string()),
                     }

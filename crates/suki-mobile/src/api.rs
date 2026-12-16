@@ -14,7 +14,7 @@ use suki_shared::auth::REFRESH_COOKIE;
 use suki_shared::{
     Acknowledged, ErrorResponse,
     auth::{Login, SessionAccount},
-    realtime::OrderEvent,
+    realtime::{AppEvent, OrderEvent},
 };
 
 // Keep password-bearing request serialization local to the mobile client.
@@ -61,7 +61,14 @@ pub enum Live {
     Event(OrderEvent),
 }
 
+#[derive(Debug)]
+pub enum LiveApp {
+    Connected,
+    Event(AppEvent),
+}
+
 type EventStream = Pin<Box<dyn Stream<Item = Live>>>;
+type AppEventStream = Pin<Box<dyn Stream<Item = LiveApp>>>;
 
 #[cfg(any(test, all(not(target_arch = "wasm32"), not(debug_assertions))))]
 const fn valid_release_api_origin(value: &str) -> bool {
@@ -700,15 +707,39 @@ impl Api {
         call.await
     }
 
+    pub async fn ensure_fresh_session(&self) -> bool {
+        self.get::<SessionAccount>("/auth/me").await.is_ok()
+    }
+
     pub fn events(&self, order_id: &str) -> EventStream {
-        self.event_stream(&format!("/api/orders/{order_id}/chat/ws"))
+        self.ws_stream(
+            &format!("/api/orders/{order_id}/chat/ws"),
+            Live::Connected,
+            decode,
+        )
     }
 
     pub fn tracking_events(&self, order_id: &str) -> EventStream {
-        self.event_stream(&format!("/api/rider/location/stream?order_id={order_id}"))
+        self.ws_stream(
+            &format!("/api/rider/location/stream?order_id={order_id}"),
+            Live::Connected,
+            decode,
+        )
     }
 
-    fn event_stream(&self, path: &str) -> EventStream {
+    pub fn app_events(&self) -> AppEventStream {
+        self.ws_stream("/api/events/ws", LiveApp::Connected, decode_app)
+    }
+
+    fn ws_stream<E: Send + 'static, F>(
+        &self,
+        path: &str,
+        connected: E,
+        decode_frame: F,
+    ) -> Pin<Box<dyn Stream<Item = E>>>
+    where
+        F: Fn(&str) -> Option<E> + Clone + Send + 'static,
+    {
         let mut url = self.origin.join(path).expect("internal event path");
         url.set_scheme(if url.scheme() == "https" { "wss" } else { "ws" })
             .expect("WebSocket scheme");
@@ -719,27 +750,35 @@ impl Api {
             let Ok(socket) = WebSocket::open(url.as_str()) else {
                 return Box::pin(futures_util::stream::empty());
             };
+            let mut connected = Some(connected);
             Box::pin(futures_util::stream::unfold(
                 (socket, false),
-                |(mut socket, opened)| async move {
-                    if !opened {
-                        for _ in 0..100 {
-                            match socket.state() {
-                                State::Open => return Some((Live::Connected, (socket, true))),
-                                State::Connecting => delay(100).await,
-                                _ => return None,
+                move |(mut socket, opened)| {
+                    let connected_event = connected.take();
+                    let decode_frame = decode_frame.clone();
+                    async move {
+                        if !opened {
+                            for _ in 0..100 {
+                                match socket.state() {
+                                    State::Open => {
+                                        return connected_event
+                                            .map(|event| (event, (socket, true)));
+                                    }
+                                    State::Connecting => delay(100).await,
+                                    _ => return None,
+                                }
+                            }
+                            return None;
+                        }
+                        while let Some(Ok(frame)) = socket.next().await {
+                            if let Message::Text(text) = frame
+                                && let Some(event) = decode_frame(&text)
+                            {
+                                return Some((event, (socket, true)));
                             }
                         }
-                        return None;
+                        None
                     }
-                    while let Some(Ok(frame)) = socket.next().await {
-                        if let Message::Text(text) = frame
-                            && let Some(event) = decode(&text)
-                        {
-                            return Some((event, (socket, true)));
-                        }
-                    }
-                    None
                 },
             ))
         }
@@ -765,19 +804,28 @@ impl Api {
                 request.headers_mut().insert("cookie", cookie);
             }
             runtime().spawn(async move {
-                let connect = tokio::time::timeout(std::time::Duration::from_secs(10), connect_async(request));
+                let connect = tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    connect_async(request),
+                );
                 let connection = tokio::select! {
                     _ = tx.closed() => return,
                     connected = connect => connected,
                 };
-                let Ok(Ok((mut socket, _))) = connection else { return };
-                if tx.send(Live::Connected).await.is_err() { return; }
+                let Ok(Ok((mut socket, _))) = connection else {
+                    return;
+                };
+                if tx.send(connected).await.is_err() {
+                    return;
+                }
                 loop {
                     tokio::select! {
                         _ = tx.closed() => return,
                         next = socket.next() => match next {
                             Some(Ok(Message::Text(text))) => {
-                                if let Some(event) = decode(&text) && tx.send(event).await.is_err() {
+                                if let Some(event) = decode_frame(&text)
+                                    && tx.send(event).await.is_err()
+                                {
                                     return;
                                 }
                             }
@@ -869,6 +917,10 @@ impl Api {
 
 fn decode(text: &str) -> Option<Live> {
     serde_json::from_str(text).ok().map(Live::Event)
+}
+
+fn decode_app(text: &str) -> Option<LiveApp> {
+    serde_json::from_str(text).ok().map(LiveApp::Event)
 }
 
 fn storage_failure(message: String) -> Failure {

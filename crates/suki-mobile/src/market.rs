@@ -9,7 +9,7 @@ use suki_shared::{
 #[component]
 pub fn Market(favorites_only: bool) -> Element {
     let api = use_context::<Api>();
-    let mut state = use_context::<State>();
+    let state = use_context::<State>();
     let mut filter = use_signal(CatalogFilter::default);
     let mut drawer = use_signal(|| false);
     let mut refreshing = use_signal(|| false);
@@ -41,9 +41,9 @@ pub fn Market(favorites_only: bool) -> Element {
                     h2 { if favorites_only { "Your favorites" } else { "What’s on your list?" } }
                 }
                 if !favorites_only {
-                    button { class: "favorites-link", onclick: move |_| state.page.set(Page::Favorites), "♡  Favorites" }
+                    button { class: "favorites-link", onclick: move |_| crate::navigate(state, Page::Favorites, None), "♡  Favorites" }
                 } else {
-                    button { class: "quiet", onclick: move |_| state.page.set(Page::Market), "← Market" }
+                    button { class: "quiet", onclick: move |_| crate::navigate(state, Page::Market, None), "← Market" }
                 }
             }
             div { class: "search-row",
@@ -168,8 +168,15 @@ fn CustomerProductRequest() -> Element {
                 label { "What product are you looking for?"
                     textarea { required: true, maxlength: "1000", value: "{description}", oninput: move |event| description.set(event.value()) }
                 }
-                label { "Reference photos (up to 3)"
-                    input { r#type: "file", accept: "image/jpeg,image/png,image/webp", multiple: true, onchange: move |event| {
+                label { class: "file-trigger",
+                    span {
+                        if photos().is_empty() {
+                            "↑ Attach reference photos (up to 3 · max 5 MiB each)"
+                        } else {
+                            "✓ {photos().len()} photo(s) selected · click to change"
+                        }
+                    }
+                    input { class: "sr-file-input", r#type: "file", accept: "image/jpeg,image/png,image/webp", multiple: true, onchange: move |event| {
                         let selected = event.files().into_iter().take(4).collect::<Vec<_>>();
                         if selected.len() > 3 || selected.iter().any(|file| file.size() > MAX_PHOTO_BYTES as u64) {
                             photos.set(Vec::new());
@@ -180,7 +187,6 @@ fn CustomerProductRequest() -> Element {
                         }
                     } }
                 }
-                if !photos().is_empty() { p { "{photos().len()} photo(s) selected" } }
                 button { class: "primary", disabled: busy(), "Submit product request" }
                 p { role: "status", "{message}" }
             }
@@ -217,7 +223,7 @@ fn ProductCard(product: Product) -> Element {
                 if let Some(photo) = photo {
                     img { src: "{photo}", alt: "", loading: "lazy" }
                 } else {
-                    div { class: "product-photo-placeholder", role: "img", aria_label: "No photo uploaded", "No photo uploaded" }
+                    div { class: "product-photo-placeholder", role: "img", aria_label: "No photo uploaded", "🧺" }
                 }
                 if let Some(label) = suki_shared::catalog::photo_freshness(product.photos_updated_at, crate::now()) {
                     span { class: "photo-chip", "{label}" if product.photo_count > 1 { " · {product.photo_count} photos" } }
@@ -234,10 +240,14 @@ fn ProductCard(product: Product) -> Element {
             div { class: "product-info",
                 small { "{product.vendor}" }
                 h3 { "{product.name}" }
-                if !product.local_name.is_empty() { p { class: "muted", "{product.local_name}" } }
+                if !product.local_name.is_empty() {
+                    p { class: "muted", "{product.local_name}" }
+                } else if !product.description.is_empty() {
+                    p { class: "muted", style: "display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;", "{product.description}" }
+                }
 
                 div { class: "line",
-                    span { strong { "{peso(price)}" } " / {product.unit}" }
+                    span { strong { class: "tnum", "{peso(price)}" } small { class: "muted", " / {product.unit}" } }
                     button { class: "primary", disabled: !product.available || state.pending.read().is_some(),
                         aria_label: "Add {product.name} to basket",
                         onclick: move |_| {

@@ -79,18 +79,30 @@ pub fn LiveMap(order: Order, mut location: Signal<Option<CourierLocation>>) -> E
     let current = location();
     let destination = (order.lat, order.lng);
     let rider_coords = current.as_ref().map(|p| (p.lat, p.lng));
+    let live_connected = status() == "Live tracking connected";
     rsx! {
-        section { class: "panel", h2 { "Follow your delivery" }
-            p { class: "muted", "{status}" }
+        section { class: "panel",
+            div { class: "line", style: "border: 0; padding: 0; margin-bottom: .35rem;",
+                div {
+                    p { class: "eyebrow", "LIVE GPS" }
+                    h2 { "Follow your delivery" }
+                }
+                span { class: if live_connected { "pill-tag ok" } else { "pill-tag warn" }, "{status}" }
+            }
             crate::map::PureRustMap { pickup, destination, rider: rider_coords }
-            p { class: "map-legend", "🟠 Pickup   🔴 Delivery   🟢 Rider" }
+            div { class: "line", style: "border: 0; padding: 0;",
+                p { class: "map-legend muted", style: "margin: 0;", "🟠 Pickup   🔴 Delivery   🟢 Rider" }
+                if let Some(estimate) = eta() {
+                    span { class: "pill-tag ok tnum", "About {(estimate.duration_seconds + 59) / 60} min · {estimate.distance_meters} m" }
+                }
+            }
             if let Some(position) = current {
-                p { "Rider: {position.lat:.5}, {position.lng:.5}" if now() - position.reported_at > 15 { " · Last report is stale" } }
-            } else { p { "Waiting for the rider to share their location." } }
-            if let Some(estimate) = eta() {
-                p { strong { "About {(estimate.duration_seconds + 59) / 60} min" } " · {estimate.distance_meters} m remaining" }
-            } else { p { class: "muted", "ETA unavailable until a fresh location and route are available." } }
-            small { "Map tiles by OpenStreetMap; your map view is sent to its tile service." }
+                p { class: "tnum", style: "margin-top: .45rem;", "Rider: {position.lat:.5}, {position.lng:.5}" if now() - position.reported_at > 15 { " · Last report is stale" } }
+            } else { p { class: "muted", style: "margin-top: .45rem;", "Waiting for the rider to share their location." } }
+            if eta().is_none() {
+                p { class: "muted", "ETA unavailable until a fresh location and route are available." }
+            }
+            small { class: "muted", "Map tiles by OpenStreetMap; your map view is sent to its tile service." }
         }
     }
 }

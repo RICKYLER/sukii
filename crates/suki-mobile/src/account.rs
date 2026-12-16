@@ -54,74 +54,161 @@ pub fn AccountScreen() -> Element {
     });
     if let Some(account) = (state.account)() {
         let avatar_api = api.clone();
+        let role_label = match account.role.as_str() {
+            "courier" | "rider" => "Rider",
+            "vendor" => "Vendor",
+            "admin" => "Admin",
+            _ => "Customer",
+        };
+        let is_customer = account.has_role(Role::Customer);
+        let can_dashboard = crate::can_open_dashboard(&account, (state.admin_access)());
+        let shortcuts: Vec<(&'static str, &'static str, &'static str, Page)> = if is_customer {
+            vec![
+                (
+                    "✳",
+                    "Browse market",
+                    "Explore fresh local finds",
+                    Page::Market,
+                ),
+                ("▤", "My orders", "Follow your market finds", Page::Orders),
+                (
+                    "♡",
+                    "Saved favorites",
+                    "Find the things you love",
+                    Page::Favorites,
+                ),
+                ("▱", "Your basket", "Review your fresh picks", Page::Basket),
+            ]
+        } else if can_dashboard {
+            let mut list = vec![(
+                "▦",
+                "Open dashboard",
+                "Manage your live workspace",
+                Page::Dashboard,
+            )];
+            if !account.has_role(Role::Vendor) {
+                list.push(("▤", "Orders", "Track assigned deliveries", Page::Orders));
+            }
+            list
+        } else {
+            Vec::new()
+        };
         return rsx! {
             section { class: "account-page",
-                p { class: "eyebrow", "GOOD TO SEE YOU" }
-                h1 { "Your account" }
-                div { class: "profile-card",
-                    span { class: "profile-avatar",
-                        if let Some(image) = (avatar)().as_deref().and_then(|path| api.image(path)) { img { src: "{image}", alt: "Profile photo" } } else { "✳" }
-                    }
-                    div { h2 { "{account.name}" } p { "{account.email}" } small { "{account.role}" } }
-                }
-                label { class: "avatar-upload", "Change profile photo"
-                    input { r#type: "file", accept: "image/jpeg,image/png,image/webp", disabled: busy(), onchange: move |e| {
-                        let Some(file) = e.files().into_iter().next() else { return; };
-                        if file.size() > suki_shared::catalog::MAX_PHOTO_BYTES as u64 { error.set("Photo exceeds 5 MiB.".into()); return; }
-                        let api = avatar_api.clone();
-                        busy.set(true);
-                        error.set(String::new());
-                        spawn(async move {
-                            match file.read_bytes().await {
-                                Ok(bytes) => match api.upload_avatar(bytes.to_vec()).await {
-                                    Ok(image) => avatar.set(image.image),
-                                    Err(failure) => error.set(failure.to_string()),
-                                },
-                                Err(_) => error.set("Unable to read photo.".into()),
-                            }
-                            busy.set(false);
-                        });
-                    } }
-                }
-                div { class: "account-menu",
-                    if account.has_role(Role::Customer) {
-                        button { onclick: move |_| { state.active_order.set(None); state.page.set(Page::Orders); }, span { class: "menu-icon", "▤" } span { strong { "My orders" } small { "Follow your market finds" } } b { "›" } }
-                        button { onclick: move |_| state.page.set(Page::Favorites), span { class: "menu-icon", "♡" } span { strong { "Saved favorites" } small { "Find the things you love" } } b { "›" } }
-                        button { onclick: move |_| state.page.set(Page::Basket), span { class: "menu-icon", "▱" } span { strong { "Your basket" } small { "Review your fresh picks" } } b { "›" } }
-                    } else if crate::can_open_dashboard(&account, (state.admin_access)()) {
-                        button { onclick: move |_| state.page.set(Page::Dashboard), span { class: "menu-icon", "▦" } span { strong { "Dashboard" } small { "View your workspace" } } b { "›" } }
+                div { class: "page-title",
+                    div {
+                        p { class: "eyebrow", "GOOD TO SEE YOU" }
+                        h1 { "Your account" }
                     }
                 }
-                SessionSettings {}
-                if !(error)().is_empty() { p { role: "alert", "{error}" } }
-                button { class: "signout", disabled: (state.signing_out)(), onclick: move |_| {
-                    if (state.signing_out)() { return; }
-                    let api = api.clone();
-                    state.signing_out.set(true);
-                    spawn_forever(async move {
-                        match api.logout().await {
-                            Ok(warning) => {
-                            state.admin_access.set(false);
-                            state.account.set(None);
-                            state.biometric_offer.set(false);
-                            state.basket.write().clear();
-                            state.favorites.write().clear();
-                            state.active_order.set(None);
-                            state.pending.set(None);
-                            state.page.set(Page::Market);
-                            state.notice.set(warning.unwrap_or_else(|| "Signed out.".into()));
+                div { class: "account-grid",
+                    aside { class: "profile-card",
+                        div { class: "profile-banner" }
+                        div { class: "profile-body",
+                            span { class: "profile-avatar",
+                                if let Some(image) = (avatar)().as_deref().and_then(|path| api.image(path)) {
+                                    img { src: "{image}", alt: "Profile photo" }
+                                } else {
+                                    "✳"
+                                }
                             }
-                            Err(failure) => state.notice.set(failure.to_string()),
+                            div { class: "profile-meta",
+                                h2 { "{account.name}" }
+                                p { "{account.email}" }
+                                span { class: "pill-tag ok", "{role_label}" }
+                            }
+                            label { class: "file-trigger",
+                                span { if busy() { "Uploading photo…" } else { "↑ Change profile photo" } }
+                                input {
+                                    class: "sr-file-input",
+                                    r#type: "file",
+                                    accept: "image/jpeg,image/png,image/webp",
+                                    disabled: busy(),
+                                    onchange: move |e| {
+                                        let Some(file) = e.files().into_iter().next() else { return; };
+                                        if file.size() > suki_shared::catalog::MAX_PHOTO_BYTES as u64 { error.set("Photo exceeds 5 MiB.".into()); return; }
+                                        let api = avatar_api.clone();
+                                        busy.set(true);
+                                        error.set(String::new());
+                                        spawn(async move {
+                                            match file.read_bytes().await {
+                                                Ok(bytes) => match api.upload_avatar(bytes.to_vec()).await {
+                                                    Ok(image) => avatar.set(image.image),
+                                                    Err(failure) => error.set(failure.to_string()),
+                                                },
+                                                Err(_) => error.set("Unable to read photo.".into()),
+                                            }
+                                            busy.set(false);
+                                        });
+                                    },
+                                }
+                            }
+                            small { class: "muted", "JPEG, PNG, or WebP · max 5 MiB" }
+                            if !(error)().is_empty() { p { role: "alert", "{error}" } }
+                            button { class: "signout", disabled: (state.signing_out)(), onclick: move |_| {
+                                if (state.signing_out)() { return; }
+                                let api = api.clone();
+                                state.signing_out.set(true);
+                                spawn_forever(async move {
+                                    match api.logout().await {
+                                        Ok(warning) => {
+                                            state.admin_access.set(false);
+                                            state.account.set(None);
+                                            state.biometric_offer.set(false);
+                                            state.basket.write().clear();
+                                            state.favorites.write().clear();
+                                            state.pending.set(None);
+                                            state.notice.set(warning.unwrap_or_else(|| "Signed out.".into()));
+                                            crate::navigate(state, Page::Market, None);
+                                        }
+                                        Err(failure) => state.notice.set(failure.to_string()),
+                                    }
+                                    state.signing_out.set(false);
+                                });
+                            }, "Sign out" }
                         }
-                        state.signing_out.set(false);
-                    });
-                }, "Sign out" }
+                    }
+                    div { class: "account-stack",
+                        if !shortcuts.is_empty() {
+                            div { class: "shortcut-grid",
+                                for (icon, title, subtitle, dest) in shortcuts {
+                                    button {
+                                        r#type: "button",
+                                        class: "shortcut-card",
+                                        onclick: move |_| crate::navigate(state, dest, None),
+                                        span { class: "menu-icon", "{icon}" }
+                                        span { strong { "{title}" } small { "{subtitle}" } }
+                                        b { "›" }
+                                    }
+                                }
+                            }
+                        }
+                        SessionSettings {}
+                    }
+                }
             }
         };
     }
     rsx! {
-        section { class: "panel auth-panel", p { class: "eyebrow", "WELCOME TO SUKI" } h1 { if register() { "Create a Suki account" } else { "Sign in to Suki" } }
-            form {
+        section { class: "panel auth-panel",
+            p { class: "eyebrow", "WELCOME TO SUKI" }
+            h1 { if register() { "Create a Suki account" } else { "Sign in to Suki" } }
+            p { class: "muted", if register() { "Join local stalls, riders, and Davao shoppers." } else { "Sign in to track orders, saved favorites, and live delivery." } }
+            div { class: "segmented-tabs", role: "tablist", aria_label: "Authentication mode", style: "margin-top: 1rem;",
+                button {
+                    r#type: "button",
+                    aria_pressed: !register(),
+                    onclick: move |_| { register.set(false); error.set(String::new()); },
+                    "Sign in"
+                }
+                button {
+                    r#type: "button",
+                    aria_pressed: register(),
+                    onclick: move |_| { register.set(true); error.set(String::new()); },
+                    "Create account"
+                }
+            }
+            form { style: "margin-top: 1rem;",
                 onsubmit: move |event| {
                     event.prevent_default();
                     if busy() { return; }
@@ -165,8 +252,9 @@ pub fn AccountScreen() -> Element {
                             } else {
                                 format!("Welcome, {}.", account.name)
                             });
-                            state.page.set(crate::home_for(&account, admin_access));
+                            let home = crate::home_for(&account, admin_access);
                             state.account.set(Some(account));
+                            crate::navigate(state, home, None);
                             password.set(String::new());
                             Ok(())
                         }.await;
@@ -176,32 +264,37 @@ pub fn AccountScreen() -> Element {
                 },
                 fieldset { disabled: busy(),
                     if register() {
-                        label { "Name" input { required: true, autocomplete: "name", value: "{name}", oninput: move |e| name.set(e.value()) } }
-                        label { "Phone" input { required: true, r#type: "tel", autocomplete: "tel", value: "{phone}", oninput: move |e| phone.set(e.value()) } }
-                        label { "Account type" select { value: signup_role().as_str(), onchange: move |e| signup_role.set(match e.value().as_str() {
-                            "vendor" => Role::Vendor, "courier" => Role::Rider, _ => Role::Customer,
-                        }),
-                            option { value: "customer", "Customer" }
-                            option { value: "vendor", "Vendor" }
-                            option { value: "courier", "Rider" }
-                        } }
+                        div { class: "field-pair",
+                            label { "Name" input { required: true, autocomplete: "name", placeholder: "Your full name", value: "{name}", oninput: move |e| name.set(e.value()) } }
+                            label { "Phone" input { required: true, r#type: "tel", autocomplete: "tel", placeholder: "+63 917 000 0000", value: "{phone}", oninput: move |e| phone.set(e.value()) } }
+                        }
+                        label { "Account type"
+                            div { class: "segmented-tabs", role: "group", aria_label: "Account type",
+                                for (role_opt, role_text) in [(Role::Customer, "Customer"), (Role::Vendor, "Vendor"), (Role::Rider, "Rider")] {
+                                    button {
+                                        r#type: "button",
+                                        aria_pressed: signup_role() == role_opt,
+                                        onclick: move |_| signup_role.set(role_opt),
+                                        "{role_text}"
+                                    }
+                                }
+                            }
+                        }
                         if signup_role() == Role::Vendor {
-                            label { "Shop name" input { required: true, value: "{shop}", oninput: move |e| shop.set(e.value()) } }
+                            label { "Shop name" input { required: true, placeholder: "e.g., Bankerohan Fresh Stall", value: "{shop}", oninput: move |e| shop.set(e.value()) } }
                         }
                     }
-                    label { "Email" input { required: true, r#type: "email", autocomplete: "email", value: "{email}", oninput: move |e| email.set(e.value()) } }
+                    label { "Email" input { required: true, r#type: "email", autocomplete: "email", placeholder: "you@example.com", value: "{email}", oninput: move |e| email.set(e.value()) } }
                     label { "Password" input {
                         required: true, r#type: "password",
                         autocomplete: if register() { "new-password" } else { "current-password" },
                         minlength: if register() { "12" }, maxlength: "128",
+                        placeholder: if register() { "At least 12 characters" } else { "Enter your password" },
                         value: "{password}", oninput: move |e| password.set(e.value())
                     } }
                     if !(error)().is_empty() { p { role: "alert", "{error}" } }
-                    button { class: "primary", r#type: "submit",
+                    button { class: "primary", style: "width: 100%;", r#type: "submit",
                         if busy() { "Please wait…" } else if register() { "Create account" } else { "Sign in" }
-                    }
-                    button { class: "quiet", r#type: "button", onclick: move |_| { register.toggle(); error.set(String::new()); },
-                        if register() { "Already have an account?" } else { "Create an account" }
                     }
                 }
             }
@@ -231,7 +324,26 @@ fn SessionSettings() -> Element {
     let toggle = api.clone();
     let refresh = api.clone();
     rsx! {
-        section { class: "panel", h2 { "Sign-in and devices" }
+        section { class: "panel",
+            div { class: "line", style: "border: 0; padding: 0; margin-bottom: .5rem;",
+                div {
+                    p { class: "eyebrow", "SECURITY" }
+                    h2 { "Sign-in and devices" }
+                }
+                button { r#type: "button", disabled: busy(), onclick: move |_| {
+                    let api = refresh.clone();
+                    busy.set(true);
+                    error.set(String::new());
+                    spawn(async move {
+                        match api.get("/auth/sessions").await {
+                            Ok(data) => sessions.set(Some(data)),
+                            Err(failure) => error.set(failure.to_string()),
+                        }
+                        busy.set(false);
+                    });
+                }, if sessions().is_some() { "Refresh devices" } else { "View active devices" } }
+            }
+            p { class: "muted", style: "font-size: .86rem;", "Inspect active browser or mobile sessions linked to your account." }
             if crate::vault::NATIVE {
                 p { "Use your device’s fingerprint, Face ID, or screen lock to unlock Suki and confirm checkout or payment changes." }
                 button { r#type: "button", disabled: busy(), onclick: move |_| {
@@ -248,23 +360,14 @@ fn SessionSettings() -> Element {
                     });
                 }, if biometric() { "Disable biometric login" } else { "Enable biometric login" } }
             }
-            button { r#type: "button", disabled: busy(), onclick: move |_| {
-                let api = refresh.clone();
-                busy.set(true);
-                error.set(String::new());
-                spawn(async move {
-                    match api.get("/auth/sessions").await {
-                        Ok(data) => sessions.set(Some(data)),
-                        Err(failure) => error.set(failure.to_string()),
-                    }
-                    busy.set(false);
-                });
-            }, "View active devices" }
             if let Some(rows) = sessions() {
-                if rows.is_empty() { p { "No active device sessions." } }
+                if rows.is_empty() { p { class: "muted", "No active device sessions." } }
                 for session in rows {
                     div { class: "line", key: "{session.id}",
-                        span { "{session.device_name}" if session.current { " · This device" } }
+                        div { style: "display: flex; align-items: center; gap: .5rem; flex-wrap: wrap;",
+                            strong { "{session.device_name}" }
+                            if session.current { span { class: "pill-tag ok", "This device" } }
+                        }
                         if !session.current {
                             button { r#type: "button", disabled: busy(), onclick: {
                                 let api = api.clone();

@@ -28,11 +28,20 @@ pub fn AdminDashboard() -> Element {
 #[component]
 fn ApprovalQueue() -> Element {
     let api = use_context::<Api>();
+    let state = use_context::<State>();
     let mut queue = use_resource(move || {
         let api = api.clone();
         async move {
             api.get::<Vec<PendingApplicant>>("/admin/pending-approvals")
                 .await
+        }
+    });
+    let mut last_admin_epoch = use_signal(|| (state.admin_epoch)());
+    use_effect(move || {
+        let epoch = (state.admin_epoch)();
+        if epoch > *last_admin_epoch.peek() {
+            last_admin_epoch.set(epoch);
+            queue.restart();
         }
     });
     let mut notice = use_signal(String::new);
@@ -127,6 +136,7 @@ fn ApplicantCard(
 #[component]
 fn AdminOperations() -> Element {
     let api = use_context::<Api>();
+    let state = use_context::<State>();
     let accounts_api = api.clone();
     let mut accounts = use_resource(move || {
         let api = accounts_api.clone();
@@ -141,6 +151,15 @@ fn AdminOperations() -> Element {
                 api.get::<Vec<AuditEntry>>("/admin/audit"),
             );
             Ok::<_, crate::api::Failure>((pending?, reports?, audit?))
+        }
+    });
+    let mut last_sync = use_signal(|| ((state.admin_epoch)(), (state.orders_epoch)()));
+    use_effect(move || {
+        let current = ((state.admin_epoch)(), (state.orders_epoch)());
+        if current != *last_sync.peek() {
+            last_sync.set(current);
+            accounts.restart();
+            dashboard.restart();
         }
     });
     rsx! {
@@ -242,11 +261,10 @@ fn IntegrityInspector(recent_ids: Vec<String>) -> Element {
 
 #[component]
 fn OrderLink(id: String, caption: String) -> Element {
-    let mut state = use_context::<State>();
+    let state = use_context::<State>();
     rsx! {
         p { button { class: "order-link", onclick: move |_| {
-            state.active_order.set(Some(id.clone()));
-            state.page.set(crate::Page::Orders);
+            crate::navigate(state, crate::Page::Orders, Some(id.clone()));
         }, "Order {id.chars().take(8).collect::<String>()} · {caption}" } }
     }
 }
