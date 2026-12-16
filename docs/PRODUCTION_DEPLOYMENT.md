@@ -383,6 +383,29 @@ server {
 }
 ```
 
+### Landing origin configuration
+
+Set `WEB_APP_URL` on both the landing and backend services to the public HTTPS origin (for example, `https://suki.example`). Set backend `APP_ORIGIN` to that exact same origin; the API validates browser mutations against it. The value must be an origin only: no path, query, fragment, or credentials. Release landing builds fail at startup when `WEB_APP_URL` is missing or not HTTPS; only local debug builds may default to `http://localhost:3000`.
+
+### Landing-to-API client IP forwarding
+
+The landing service forwards API requests server-to-server. Configure both trust boundaries explicitly:
+
+- Set `LANDING_TRUSTED_PROXY_IPS` explicitly in the production landing environment to the exact IP addresses of its immediate ingress proxies. Set it to an empty value when browsers connect directly to the landing listener; do not omit the variable.
+- The browser-facing proxy in front of the landing service must overwrite `X-Real-IP` with the connected visitor address. Do not append or pass through a browser-supplied value.
+- The landing service reads `X-Real-IP` only when the accepted socket peer is in `LANDING_TRUSTED_PROXY_IPS`. Missing, malformed, or duplicate values fail closed, then the verified address is attached to every server-side API request.
+- Set backend `TRUSTED_PROXY_IPS` explicitly in the production API environment to the exact addresses of the immediate peers that connect to the API. Set it to an empty value only when clients connect directly to the API; do not omit the variable. If the landing service connects directly, allowlist its egress IP. If an API ingress proxy sits between landing and backend, allowlist that proxy instead.
+- An API ingress proxy must preserve the verified `X-Real-IP` only on connections from the allowlisted landing service. For direct browser/mobile traffic, it must overwrite `X-Real-IP` with that request's socket peer address. Never blindly trust a forwarded header from an untrusted client.
+- Keep the backend listener private so untrusted clients cannot connect while claiming a trusted proxy address.
+
+Both settings accept comma-separated IP addresses, not wildcard networks. Never add a public client address or an entire private subnet as a shortcut.
+
+For an Nginx ingress in front of the landing service, the relevant location must overwrite the header:
+
+```nginx
+proxy_set_header X-Real-IP $remote_addr;
+```
+
 ```bash
 sudo ln -s /etc/nginx/sites-available/suki /etc/nginx/sites-enabled/suki
 sudo nginx -t

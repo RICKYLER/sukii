@@ -7,7 +7,7 @@ fn validate_app_origin(
 ) -> Result<(String, bool), &'static str> {
     let origin = match value {
         Some(value) => value,
-        None if !production => "http://localhost:8080".into(),
+        None if !production => "http://localhost:3000".into(),
         None => return Err("APP_ORIGIN must be explicitly configured in production"),
     };
     let parsed = reqwest::Url::parse(&origin).map_err(|_| "APP_ORIGIN must be a valid URL")?;
@@ -80,11 +80,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     suki_api::auth::bootstrap(&db, &admin_emails).await?;
     let production = !cfg!(debug_assertions);
     let (origin, local_origin) = validate_app_origin(std::env::var("APP_ORIGIN").ok(), production)?;
+    let web_app_origin = match std::env::var("WEB_APP_URL") {
+        Ok(value) => validate_app_origin(Some(value), production)?.0,
+        Err(std::env::VarError::NotPresent) if !production => origin.clone(),
+        Err(std::env::VarError::NotPresent) => {
+            return Err("WEB_APP_URL is required for production API deployments".into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if web_app_origin != origin {
+        return Err("WEB_APP_URL and APP_ORIGIN must be the same origin".into());
+    }
     let secure_cookies = validate_cookie_security(
         std::env::var("COOKIE_SECURE").ok().as_deref(),
         production,
         local_origin,
     )?;
+    if !cfg!(debug_assertions) && std::env::var_os("TRUSTED_PROXY_IPS").is_none() {
+        return Err(
+            "TRUSTED_PROXY_IPS must be explicitly set in production; use an empty value for direct connections"
+                .into(),
+        );
+    }
     let s = Arc::new(AppState {
         db,
         rate_limits: Arc::new(suki_api::limits::RateLimits::from_env().map_err(
@@ -135,7 +152,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(test)]
-mod deployment_tests {
+mod tests {
     use super::{validate_app_origin, validate_cookie_security};
 
     #[test]

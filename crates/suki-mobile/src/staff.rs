@@ -408,7 +408,13 @@ pub fn StaffOrder(
     let mut message = use_signal(String::new);
     let mut busy = use_signal(|| false);
     let mut reference = use_signal(String::new);
-    let mut received = use_signal(String::new);
+    let cash_due_centavos = data
+        .order
+        .final_goods_centavos
+        .unwrap_or(data.order.goods_subtotal_centavos)
+        + data.order.delivery_fee_centavos;
+    let cash_due_pesos = format_centavos_input(cash_due_centavos);
+    let mut received = use_signal(|| cash_due_pesos.clone());
     let mut rider_id = use_signal(String::new);
     let admin = account.has_role(Role::Admin);
     let assigned = data.order.courier_id.as_deref() == Some(&account.id);
@@ -474,76 +480,121 @@ pub fn StaffOrder(
     let settle_path = format!("{path}/vendor-settlement");
     let reconcile_refresh = refresh.clone();
     let reconcile_path = format!("{path}/reconcile");
+    let parsed_cash = parse_peso_to_centavos(&received());
     rsx! {
-        section { class: "panel",
-            h2 { if admin { "Order operations" } else { "Rider pickup and payment" } }
+        section { class: "panel rider-op-panel",
+            div { class: "line",
+                div {
+                    p { class: "eyebrow", if admin { "ADMIN OPERATIONS" } else { "RIDER WORKSPACE" } }
+                    h2 { if admin { "Order operations" } else { "Rider pickup and payment" } }
+                }
+            }
             if admin && !matches!(data.order.status.as_str(), "out_for_delivery" | "delivered" | "completed" | "canceled") {
-                label { "Rider account ID" input { value: "{rider_id}", oninput: move |e| rider_id.set(e.value()) } }
-                button { disabled: busy() || rider_id().trim().is_empty(), onclick: move |_| assign((
-                    Method::PUT, assignment_path.clone(), body(&Assignment { courier_id: rider_id().trim().into() })
-                )), "Assign rider" }
-                RiderDirectory {}
+                div { class: "rider-op-card",
+                    label { "Rider account ID" input { value: "{rider_id}", oninput: move |e| rider_id.set(e.value()) } }
+                    button { class: "primary", disabled: busy() || rider_id().trim().is_empty(), onclick: move |_| assign((
+                        Method::PUT, assignment_path.clone(), body(&Assignment { courier_id: rider_id().trim().into() })
+                    )), "Assign rider" }
+                    RiderDirectory {}
+                }
             }
             if assigned && data.order.vendor_id.is_some() && !data.order.is_cod() {
-                if let Some(number) = &data.order.gcash_number {
-                    p { "Verify the transfer against the vendor's GCash number: " strong { "{number}" } }
+                div { class: "rider-op-card",
+                    if let Some(number) = &data.order.gcash_number {
+                        p { "Verify the transfer against the vendor's GCash number: " strong { "{number}" } }
+                    }
+                    StaffPayments { order_id: data.order.id.clone(), onsaved: refresh.clone() }
                 }
-                StaffPayments { order_id: data.order.id.clone(), onsaved: refresh.clone() }
             }
             if assigned || admin {
                 if let Some((status, title)) = next {
-                    button { disabled: busy(), onclick: move |_| change_status((
-                        Method::PATCH, status_path.clone(), body(&Status { status: status.into() })
-                    )), "{title}" }
+                    div { class: "rider-op-banner",
+                        button { class: "primary", disabled: busy(), onclick: move |_| change_status((
+                            Method::PATCH, status_path.clone(), body(&Status { status: status.into() })
+                        )), "{title}" }
+                    }
                 }
                 if data.order.status == "shopping" {
-                    for item in &data.items {
-                        PurchaseRow { key: "{item.id}", item: item.clone(), path: path.clone(), onsaved: refresh.clone() }
+                    div { class: "rider-op-list",
+                        for item in &data.items {
+                            PurchaseRow { key: "{item.id}", item: item.clone(), path: path.clone(), onsaved: refresh.clone() }
+                        }
+                        button { class: "primary", disabled: busy() || data.items.iter().any(|i| i.actual_cost_centavos.is_none()), onclick: move |_| {
+                            if busy() { return; }
+                            let api = api.clone();
+                            let path = reconcile_path.clone();
+                            let refresh = reconcile_refresh.clone();
+                            busy.set(true);
+                            spawn(async move {
+                                match api.send::<Reconciliation, _>(Method::POST, &path, &()).await {
+                                    Ok(_) => refresh(()),
+                                    Err(e) => message.set(e.to_string()),
+                                }
+                                busy.set(false);
+                            });
+                        }, "Reconcile purchases" }
                     }
-                    button { disabled: busy() || data.items.iter().any(|i| i.actual_cost_centavos.is_none()), onclick: move |_| {
-                        if busy() { return; }
-                        let api = api.clone();
-                        let path = reconcile_path.clone();
-                        let refresh = reconcile_refresh.clone();
-                        busy.set(true);
-                        spawn(async move {
-                            match api.send::<Reconciliation, _>(Method::POST, &path, &()).await {
-                                Ok(_) => refresh(()),
-                                Err(e) => message.set(e.to_string()),
-                            }
-                            busy.set(false);
-                        });
-                    }, "Reconcile purchases" }
                 }
             }
             if assigned && data.order.is_cod() && data.order.payment_status == "cod_pending" && data.order.status == "out_for_delivery" {
-                p { "Cash due at handoff: {peso(data.order.final_goods_centavos.unwrap_or_default() + data.order.delivery_fee_centavos)}." }
-                label { "Cash received (centavos)" input { r#type: "number", min: "0", value: "{received}", oninput: move |e| received.set(e.value()) } }
-                button { disabled: busy() || received().parse::<i64>().is_err(), onclick: move |_| {
-                    if let Ok(amount_centavos) = received().parse() {
-                        collect((Method::POST, collect_path.clone(), body(&CashCollection { amount_centavos })));
+                div { class: "rider-op-card rider-op-card--alert",
+                    p { "Cash due at handoff: " strong { "{peso(cash_due_centavos)}" } "." }
+                    label { "Cash received (₱)"
+                        input {
+                            r#type: "text",
+                            inputmode: "decimal",
+                            value: "{received}",
+                            oninput: move |e| received.set(e.value()),
+                        }
                     }
-                }, "Record cash collected" }
+                    div { class: "rider-quick-row",
+                        button {
+                            r#type: "button",
+                            class: "rider-chip-btn",
+                            onclick: {
+                                let exact = cash_due_pesos.clone();
+                                move |_| received.set(exact.clone())
+                            },
+                            "Exact {peso(cash_due_centavos)}"
+                        }
+                    }
+                    button {
+                        class: "primary",
+                        disabled: busy() || parsed_cash.is_none(),
+                        onclick: move |_| {
+                            if let Some(amount_centavos) = parsed_cash {
+                                collect((Method::POST, collect_path.clone(), body(&CashCollection { amount_centavos })));
+                            }
+                        },
+                        "Record cash collected"
+                    }
+                }
             }
             if let Some(settlement) = &data.settlement {
-                p { "Vendor settlement recorded: {peso(settlement.amount_centavos)} · {settlement.reference}" }
+                div { class: "rider-op-card",
+                    p { "Vendor settlement recorded: " strong { "{peso(settlement.amount_centavos)}" } " · {settlement.reference}" }
+                }
             } else if assigned && data.order.vendor_id.is_some() && data.order.status == "delivered" {
-                p { if data.order.is_cod() {
-                    "Transfer the reconciled goods proceeds to the vendor and record the receipt."
-                } else {
-                    "Confirm the vendor received the direct transfer. Do not send a second payment."
-                } }
-                label { "Vendor settlement reference" input { value: "{reference}", oninput: move |e| reference.set(e.value()) } }
-                button { disabled: busy() || reference().trim().len() < 6, onclick: move |_| settle((
-                    Method::POST, settle_path.clone(), body(&RefundReference { reference: reference() })
-                )), "Record vendor settlement" }
+                div { class: "rider-op-card rider-op-card--alert",
+                    p { if data.order.is_cod() {
+                        "Transfer the reconciled goods proceeds to the vendor and record the receipt."
+                    } else {
+                        "Confirm the vendor received the direct transfer. Do not send a second payment."
+                    } }
+                    label { "Vendor settlement reference" input { value: "{reference}", oninput: move |e| reference.set(e.value()) } }
+                    button { class: "primary", disabled: busy() || reference().trim().len() < 6, onclick: move |_| settle((
+                        Method::POST, settle_path.clone(), body(&RefundReference { reference: reference() })
+                    )), "Record vendor settlement" }
+                }
             }
             if admin && matches!(data.order.status.as_str(), "ready_for_delivery" | "out_for_delivery" | "delivered" | "completed" | "canceled") {
                 for (id, amount, status) in data.refunds.iter().filter(|r| r.2 == "pending") {
                     RefundRow { key: "{id}", id: id.clone(), amount: *amount, status: status.clone(), onsaved: refresh.clone() }
                 }
             }
-            p { role: "status", "{message}" }
+            if !message().is_empty() {
+                p { class: "notice", role: "status", "{message}" }
+            }
         }
     }
 }
@@ -599,19 +650,39 @@ fn RefundRow(id: String, amount: i64, status: String, onsaved: EventHandler<()>)
 #[component]
 fn PurchaseRow(item: Item, path: String, onsaved: EventHandler<()>) -> Element {
     let api = use_context::<Api>();
-    let mut quantity = use_signal(|| item.quantity_milli.to_string());
-    let mut price = use_signal(|| item.unit_price_centavos.to_string());
+    let init_qty_milli = item.actual_quantity_milli.unwrap_or(item.quantity_milli);
+    let init_price_centavos = item
+        .actual_unit_price_centavos
+        .unwrap_or(item.unit_price_centavos);
+    let est_qty_str = format_milli_input(item.quantity_milli);
+    let est_price_str = format_centavos_input(item.unit_price_centavos);
+    let mut quantity = use_signal(|| format_milli_input(init_qty_milli));
+    let mut price = use_signal(|| format_centavos_input(init_price_centavos));
     let mut unavailable = use_signal(|| item.unavailable);
     let mut busy = use_signal(|| false);
     let mut error = use_signal(String::new);
+    let live_actual = if unavailable() {
+        Some(0)
+    } else {
+        parse_unit_to_milli(&quantity())
+            .zip(parse_peso_to_centavos(&price()))
+            .and_then(|(q, p)| suki_shared::pricing::cost(p, q))
+    };
     rsx! {
-        form { class: "order-link", onsubmit: move |e| {
+        form { class: "rider-purchase-card", onsubmit: move |e| {
             e.prevent_default();
             if busy() { return; }
-            let (Ok(actual_quantity_milli), Ok(actual_unit_price_centavos)) = (quantity().parse(), price().parse()) else {return;};
             let input = if unavailable() {
                 Purchase { actual_quantity_milli: 0, actual_unit_price_centavos: 0, unavailable: true }
             } else {
+                let Some(actual_quantity_milli) = parse_unit_to_milli(&quantity()) else {
+                    error.set("Enter a valid quantity (e.g. 1.5).".into());
+                    return;
+                };
+                let Some(actual_unit_price_centavos) = parse_peso_to_centavos(&price()) else {
+                    error.set("Enter a valid PHP price (e.g. 320.00).".into());
+                    return;
+                };
                 Purchase { actual_quantity_milli, actual_unit_price_centavos, unavailable: false }
             };
             let api = api.clone();
@@ -625,16 +696,185 @@ fn PurchaseRow(item: Item, path: String, onsaved: EventHandler<()>) -> Element {
                 busy.set(false);
             });
         },
-            strong { "{item.name}" }
-            label { "Unavailable" input { r#type: "checkbox", checked: unavailable(), onchange: move |e| unavailable.set(e.checked()) } }
-            label { "Purchased quantity (thousandths)" input { r#type: "number", min: "0", required: true, value: "{quantity}", oninput: move |e| quantity.set(e.value()) } }
-            label { "Unit price (centavos)" input { r#type: "number", min: "0", required: true, value: "{price}", oninput: move |e| price.set(e.value()) } }
-            button { disabled: busy(), "Record purchase" }
-            p { role: "status", "{error}" }
+            div { class: "rider-card-top",
+                strong { "{item.name}" }
+                small { class: "muted", "Est: {est_qty_str} {item.unit} @ ₱{est_price_str}" }
+            }
+            label { class: "check", input { r#type: "checkbox", checked: unavailable(), onchange: move |e| unavailable.set(e.checked()) } "Mark item unavailable" }
+            div { class: "field-pair",
+                label { "Actual qty ({item.unit})"
+                    input { r#type: "text", inputmode: "decimal", required: true, value: "{quantity}", oninput: move |e| quantity.set(e.value()) }
+                    div { class: "rider-quick-row",
+                        button {
+                            r#type: "button",
+                            class: "rider-chip-btn",
+                            onclick: move |_| {
+                                let cur = parse_unit_to_milli(&quantity()).unwrap_or(0);
+                                quantity.set(format_milli_input((cur - 500).max(0)));
+                            },
+                            "-0.5"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "rider-chip-btn",
+                            onclick: move |_| {
+                                let cur = parse_unit_to_milli(&quantity()).unwrap_or(0);
+                                quantity.set(format_milli_input(cur + 500));
+                            },
+                            "+0.5"
+                        }
+                        button {
+                            r#type: "button",
+                            class: "rider-chip-btn",
+                            onclick: {
+                                let q = est_qty_str.clone();
+                                move |_| quantity.set(q.clone())
+                            },
+                            "Est."
+                        }
+                    }
+                }
+                label { "Unit price (₱)"
+                    input { r#type: "text", inputmode: "decimal", required: true, value: "{price}", oninput: move |e| price.set(e.value()) }
+                    div { class: "rider-quick-row",
+                        button {
+                            r#type: "button",
+                            class: "rider-chip-btn",
+                            onclick: {
+                                let p = est_price_str.clone();
+                                move |_| price.set(p.clone())
+                            },
+                            "Use ₱{est_price_str}"
+                        }
+                    }
+                }
+            }
+            div { class: "line",
+                small { class: "muted",
+                    if unavailable() {
+                        "Marked unavailable (₱0.00)"
+                    } else if let Some(total) = live_actual {
+                        "Actual line total: " strong { "{peso(total)}" }
+                    } else {
+                        "Enter valid qty & price"
+                    }
+                }
+            }
+            button { class: "primary", disabled: busy(), "Record purchase" }
+            if !error().is_empty() { p { role: "status", "{error}" } }
         }
     }
 }
 
 fn body(value: &impl Serialize) -> serde_json::Value {
     serde_json::to_value(value).expect("staff input is serializable")
+}
+
+pub(crate) fn format_centavos_input(centavos: i64) -> String {
+    let whole = centavos / 100;
+    let frac = (centavos % 100).abs();
+    format!("{whole}.{frac:02}")
+}
+
+pub(crate) fn format_milli_input(qty_milli: i64) -> String {
+    if qty_milli % 1000 == 0 {
+        format!("{}", qty_milli / 1000)
+    } else if qty_milli % 100 == 0 {
+        format!("{}.{}", qty_milli / 1000, (qty_milli % 1000) / 100)
+    } else if qty_milli % 10 == 0 {
+        format!("{}.{:02}", qty_milli / 1000, (qty_milli % 1000) / 10)
+    } else {
+        format!("{}.{:03}", qty_milli / 1000, qty_milli % 1000)
+    }
+}
+
+pub(crate) fn parse_peso_to_centavos(raw: &str) -> Option<i64> {
+    let cleaned = raw
+        .trim()
+        .trim_start_matches('₱')
+        .trim_start_matches("PHP")
+        .trim_start_matches("php")
+        .trim()
+        .replace(',', "");
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (whole_str, frac_str) = match cleaned.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (cleaned.as_str(), ""),
+    };
+    if (whole_str.is_empty() && frac_str.is_empty())
+        || !whole_str.bytes().all(|b| b.is_ascii_digit())
+        || !frac_str.bytes().all(|b| b.is_ascii_digit())
+        || frac_str.len() > 2
+    {
+        return None;
+    }
+    let whole: i64 = if whole_str.is_empty() {
+        0
+    } else {
+        whole_str.parse().ok()?
+    };
+    let frac: i64 = match frac_str.len() {
+        0 => 0,
+        1 => frac_str.parse::<i64>().ok()?.checked_mul(10)?,
+        2 => frac_str.parse().ok()?,
+        _ => return None,
+    };
+    let total = whole.checked_mul(100)?.checked_add(frac)?;
+    (total > 0).then_some(total)
+}
+
+pub(crate) fn parse_unit_to_milli(raw: &str) -> Option<i64> {
+    let cleaned = raw.trim().replace(',', "");
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (whole_str, frac_str) = match cleaned.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (cleaned.as_str(), ""),
+    };
+    if (whole_str.is_empty() && frac_str.is_empty())
+        || !whole_str.bytes().all(|b| b.is_ascii_digit())
+        || !frac_str.bytes().all(|b| b.is_ascii_digit())
+        || frac_str.len() > 3
+    {
+        return None;
+    }
+    let whole: i64 = if whole_str.is_empty() {
+        0
+    } else {
+        whole_str.parse().ok()?
+    };
+    let frac: i64 = match frac_str.len() {
+        0 => 0,
+        1 => frac_str.parse::<i64>().ok()?.checked_mul(100)?,
+        2 => frac_str.parse::<i64>().ok()?.checked_mul(10)?,
+        3 => frac_str.parse().ok()?,
+        _ => return None,
+    };
+    whole.checked_mul(1000)?.checked_add(frac)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peso_and_unit_parsers_work_accurately() {
+        assert_eq!(parse_peso_to_centavos("405.00"), Some(40_500));
+        assert_eq!(parse_peso_to_centavos("₱320.5"), Some(32_050));
+        assert_eq!(parse_peso_to_centavos("0"), None);
+        assert_eq!(parse_peso_to_centavos("-5"), None);
+        assert_eq!(parse_peso_to_centavos("12.345"), None);
+
+        assert_eq!(parse_unit_to_milli("1.5"), Some(1500));
+        assert_eq!(parse_unit_to_milli("0.25"), Some(250));
+        assert_eq!(parse_unit_to_milli("0"), Some(0));
+        assert_eq!(parse_unit_to_milli("-1"), None);
+
+        assert_eq!(format_centavos_input(40_500), "405.00");
+        assert_eq!(format_milli_input(1500), "1.5");
+        assert_eq!(format_milli_input(2000), "2");
+    }
 }

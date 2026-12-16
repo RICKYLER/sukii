@@ -1096,6 +1096,29 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .find(|item| item["id"] == pid)
         .unwrap();
     assert_eq!(listed["image_url"], image_url.unwrap());
+    let gallery_add = upload_photo(
+        format!("/api/vendor/goods/{pid}/photos"),
+        vendor.clone(),
+        png.clone(),
+    )
+    .await;
+    assert_eq!(gallery_add.status(), StatusCode::OK);
+    let gallery = ok(
+        &app,
+        "GET",
+        &format!("/api/products/{pid}/photos"),
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(gallery.as_array().unwrap().len(), 2);
+    assert_eq!(gallery[0]["is_cover"], true);
+    let photo_count: i64 = sqlx::query_scalar("SELECT photo_count FROM products WHERE id=?")
+        .bind(pid)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(photo_count, 2);
     let mut update = product(16000);
     update["image"] = listed["image"].clone();
     ok(

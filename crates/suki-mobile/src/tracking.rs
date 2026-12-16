@@ -78,42 +78,11 @@ pub fn LiveMap(order: Order, mut location: Signal<Option<CourierLocation>>) -> E
     };
     let current = location();
     let destination = (order.lat, order.lng);
-    use_effect(move || {
-        let position = location();
-        let map_data = serde_json::json!({"pickup":[pickup.0,pickup.1],"destination":[destination.0,destination.1],"rider":position.as_ref().map(|p| [p.lat,p.lng])});
-        // Values are serialized numbers only, never executable source or user text.
-        let js = format!(
-            r#"
-            (() => {{
-                const data = {map_data};
-                const initialize = (attempt) => {{
-                    const node = document.getElementById('suki-live-map');
-                    if (!node) return;
-                    if (!window.L) {{ if (attempt < 50) setTimeout(() => initialize(attempt + 1), 100); return; }}
-                    if (!node._sukiMap) {{
-                        const map = L.map(node, {{scrollWheelZoom: false}});
-                        L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'}}).addTo(map);
-                        node._sukiMap = map; node._sukiMarkers = {{}};
-                    }}
-                    const map = node._sukiMap;
-                    for (const [key, label, color] of [['pickup','Pickup','#c78028'],['destination','Delivery','#d44750'],['rider','Rider','#18785d']]) {{
-                        const point = data[key], old = node._sukiMarkers[key];
-                        if (!point) {{ if (old) {{ map.removeLayer(old); delete node._sukiMarkers[key]; }} continue; }}
-                        if (old) old.setLatLng(point);
-                        else node._sukiMarkers[key] = L.circleMarker(point, {{radius: 9, color: '#fff', weight: 3, fillColor: color, fillOpacity: 1}}).addTo(map).bindPopup(label);
-                    }}
-                    if (!node._sukiFitted) {{ map.fitBounds([data.pickup, data.destination, ...(data.rider ? [data.rider] : [])], {{padding:[28,28], maxZoom:15}}); node._sukiFitted = true; }}
-                }};
-                initialize(0);
-            }})();
-        "#
-        );
-        document::eval(&js);
-    });
+    let rider_coords = current.as_ref().map(|p| (p.lat, p.lng));
     rsx! {
         section { class: "panel", h2 { "Follow your delivery" }
             p { class: "muted", "{status}" }
-            div { id: "suki-live-map", class: "live-map", role: "application", aria_label: "Interactive delivery map" }
+            crate::map::PureRustMap { pickup, destination, rider: rider_coords }
             p { class: "map-legend", "🟠 Pickup   🔴 Delivery   🟢 Rider" }
             if let Some(position) = current {
                 p { "Rider: {position.lat:.5}, {position.lng:.5}" if now() - position.reported_at > 15 { " · Last report is stale" } }

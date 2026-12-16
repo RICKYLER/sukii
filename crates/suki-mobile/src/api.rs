@@ -239,7 +239,13 @@ impl Api {
                     && parsed.fragment().is_none())
                 .then(|| parsed.to_string())
             })
-            .or_else(|| self.image(&product.image))
+            .or_else(|| {
+                product
+                    .image
+                    .starts_with("/images/vendor/")
+                    .then(|| self.image(&product.image))
+                    .flatten()
+            })
     }
 
     pub fn image(&self, path: &str) -> Option<String> {

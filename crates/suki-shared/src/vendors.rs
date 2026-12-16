@@ -28,4 +28,10 @@ pub struct VendorItem {
     #[serde(default)]
     #[cfg_attr(feature = "sqlx", sqlx(skip))]
     pub snapshot_verified: bool,
+    #[serde(default)]
+    pub settlement_recorded: bool,
+    #[serde(default)]
+    pub settlement_amount_centavos: Option<i64>,
+    #[serde(default)]
+    pub settlement_reference: Option<String>,
 }
