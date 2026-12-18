@@ -121,14 +121,11 @@ Open `http://localhost:8080`. The API serves the generated browser build, images
 ## Delivery, payments and operations
 
 
-Set `GOOGLE_MAPS_API_KEY` on the API. New quotes use Google Routes driving distance from Bankerohan Market and the estimated basket weight: ₱85 minimum, ₱7/km, plus ₱5/kg. Checkout confirms that all items belong to one stall and revalidates the weight against the current product records. The existing goods minimum still applies.
+Set `GOOGLE_MAPS_API_KEY` on the API. New quotes (`POST /api/quotes/delivery`) use Google Routes driving distance from Bankerohan Market (`7.0644, 125.6027`) and the estimated basket weight (`1 g–100 kg`): `max(₱85.00 floor, ₱7.00/km + ₱5.00/kg)` with single half-up integer rounding and no separate service fee. Checkout confirms that all items belong to one stall, enforces the goods-only minimum (default `₱450.00` via `settings.minimum_centavos`, excluding delivery), and revalidates total weight (milligrams rounded up to whole grams) against current product records. See [Delivery and pricing](DELIVERY_AND_PRICING.md) for full rules, legacy compatibility (`SUKI_ALLOW_LEGACY_QUOTES=true`), and tested examples.
 
 Vendors configure a GCash mobile number in their dashboard. Customers transfer the order total to that number and submit a reference for manual review by the assigned rider or an administrator. For COD, the rider records the exact cash collected, including delivery, at handoff. The rider records the vendor settlement after delivery. The app records payments and settlements; it does not move money. The operator and vendor must agree how to remit the delivery portion and handle refunds for direct transfers.
 
 Riders can enable location sharing on the active delivery screen. Leaving that screen stops updates. Android 11 and newer request fresh fixes; Android 9–10 can report fresh cached fixes or manual coordinates. iOS uses foreground Core Location. This directory does not include a production payment provider integration.
 
 
-See [Backend operations](../crates/suki-backend/README.md#deployment-backups-and-operations) and [Architecture](ARCHITECTURE.md).
-
-
-<
+See [Backend operations](../crates/suki-backend/README.md#deployment-backups-and-operations), [Delivery and pricing](DELIVERY_AND_PRICING.md), and [Architecture](ARCHITECTURE.md).
