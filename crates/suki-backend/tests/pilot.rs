@@ -1443,7 +1443,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         json!({"status":"shopping"}),
     )
     .await;
-    assert_eq!(call(&app,"PUT",&format!("{path}/items/{item}/purchase"),&courier,json!({"actual_quantity_milli":3000,"actual_unit_price_centavos":20000,"unavailable":false})).await.0,409);
+    assert_eq!(call(&app,"PUT",&format!("{path}/items/{item}/purchase"),&courier,json!({"actual_quantity_milli":3000,"actual_unit_price_centavos":10000,"unavailable":false})).await.0,409);
     let requested = ok(&app, "GET", "/api/vendor/items", &vendor, Value::Null).await;
     assert!(
         requested
@@ -1473,7 +1473,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     )
     .await;
     // The courier proposes a substitution. No purchase can be recorded before approval.
-    let sub=ok(&app,"POST",&format!("{path}/substitutions"),&courier,json!({"item_id":item,"name":"Alternative mangoes","unit":"kg","quantity_milli":3000,"unit_price_centavos":15000})).await;
+    let sub=ok(&app,"POST",&format!("{path}/substitutions"),&courier,json!({"item_id":item,"name":"Alternative mangoes","unit":"kg","quantity_milli":4000,"unit_price_centavos":15000})).await;
     assert_eq!(call(&app,"PUT",&format!("{path}/items/{item}/purchase"),&courier,json!({"actual_quantity_milli":3000,"actual_unit_price_centavos":15000,"unavailable":false})).await.0,409);
     ok(
         &app,
@@ -1483,7 +1483,9 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         json!({"approved":true}),
     )
     .await;
+    assert_eq!(call(&app,"PUT",&format!("{path}/items/{item}/purchase"),&courier,json!({"actual_quantity_milli":4000,"actual_unit_price_centavos":12000,"unavailable":false})).await.0,409);
     ok(&app,"PUT",&format!("{path}/items/{item}/purchase"),&courier,json!({"actual_quantity_milli":3000,"actual_unit_price_centavos":15000,"unavailable":false})).await;
+    assert_eq!(call(&app,"PUT",&format!("/api/vendor/items/{item}"),&vendor,json!({"available_quantity_milli":4000})).await.0,409);
     let rec = ok(
         &app,
         "POST",
