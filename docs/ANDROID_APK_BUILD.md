@@ -14,7 +14,7 @@ Relevant repository configuration:
 - Compile/target SDK: **35**.
 - Android NDK: **27.2.12479018** in the CI workflow.
 - Java: **17** in the CI workflow.
-- Rust toolchain: pinned in the root `rust-toolchain.toml`.
+- Rust toolchain: **1.99.1** (pinned in the root `rust-toolchain.toml`).
 - Native build target: `aarch64-linux-android`.
 - API endpoint: compiled into the native app through `SUKI_API_URL`.
 
@@ -25,7 +25,7 @@ The app needs the Suki Axum API to be running and reachable. The APK does not co
 Use a Linux or macOS computer for the Android build. Install:
 
 1. Git.
-2. Rust via rustup, using the repository's pinned toolchain.
+2. Rust via rustup (run `cargo --version` or `rustc --version` from the repository to automatically install and select the pinned **1.99.1** toolchain from `rust-toolchain.toml`, then verify with `rustup show`).
 3. JDK 17.
 4. Android SDK Platform 35 and Android Build Tools 35.0.0.
 5. Android NDK 27.2.12479018.
