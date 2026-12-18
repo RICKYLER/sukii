@@ -631,17 +631,17 @@ pub async fn purchase(
         return Err(ApiError::bad("Purchased quantity must be positive"));
     }
     let value = cost(v.actual_unit_price_centavos, v.actual_quantity_milli)?;
-    let item: Item = sqlx::query_as(
-        "SELECT * FROM order_items WHERE id=? AND order_id=? FOR UPDATE",
+    let available: Option<(Option<i64>,)> = sqlx::query_as(
+        "SELECT available_quantity_milli FROM order_items WHERE id=? AND order_id=? FOR UPDATE",
     )
     .bind(&iid)
     .bind(&oid)
     .fetch_optional(&mut *tx)
-    .await?
-    .ok_or(ApiError::bad("Item not found"))?;
+    .await?;
+    let available = available.ok_or(ApiError::bad("Item not found"))?.0;
     validate_vendor_quantity(
         o.vendor_id.is_some(),
-        item.available_quantity_milli,
+        available,
         v.actual_quantity_milli,
     )?;
     let proposed:Option<(i64,i64,String)>=sqlx::query_as("SELECT quantity_milli,unit_price_centavos,status FROM substitutions WHERE item_id=? ORDER BY id DESC LIMIT 1").bind(&iid).fetch_optional(&mut *tx).await?;
