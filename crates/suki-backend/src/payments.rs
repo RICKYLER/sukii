@@ -87,9 +87,17 @@ pub async fn submit(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
-    if o.vendor_id.is_some() {
-        let _ = s.events.send((oid, OrderEvent::Resync));
-    }
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        OrderEvent::Resync,
+    );
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(EvidenceResult {
         id: pid,
         status: "under_verification".into(),
@@ -185,9 +193,17 @@ pub async fn verify(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
-    if o.vendor_id.is_some() {
-        let _ = s.events.send((oid, OrderEvent::Resync));
-    }
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        OrderEvent::Resync,
+    );
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(StatusResult {
         status: status.into(),
     }))
@@ -247,6 +263,17 @@ pub async fn refund(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        OrderEvent::Resync,
+    );
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 
@@ -295,7 +322,17 @@ pub async fn collect_cash(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
-    let _ = s.events.send((oid, OrderEvent::Resync));
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        OrderEvent::Resync,
+    );
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 
@@ -344,6 +381,16 @@ pub async fn settle_vendor(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
-    let _ = s.events.send((oid, OrderEvent::Resync));
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        OrderEvent::Resync,
+    );
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }

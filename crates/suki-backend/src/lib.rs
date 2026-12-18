@@ -34,7 +34,10 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-use suki_shared::{Acknowledged, Created, ErrorResponse, StatusResult, realtime::OrderEvent};
+use suki_shared::{
+    Acknowledged, Created, ErrorResponse, StatusResult,
+    realtime::{AppEvent, OrderEvent},
+};
 use tokio::sync::broadcast;
 
 #[derive(Clone)]
@@ -54,6 +57,57 @@ pub struct AppState {
     pub media_dir: std::path::PathBuf,
     pub r2: Option<storage::R2>,
     pub events: broadcast::Sender<(String, OrderEvent)>,
+    pub app_events: broadcast::Sender<realtime::AppNotification>,
+}
+
+impl AppState {
+    pub fn notify(&self, target: realtime::AppTarget, event: AppEvent) {
+        let _ = self
+            .app_events
+            .send(realtime::AppNotification { target, event });
+    }
+
+    pub fn notify_order(
+        &self,
+        customer_id: &str,
+        courier_id: Option<&str>,
+        vendor_id: Option<&str>,
+        event: AppEvent,
+    ) {
+        let mut users = vec![customer_id.to_owned()];
+        if let Some(cid) = courier_id {
+            users.push(cid.to_owned());
+        }
+        if let Some(vid) = vendor_id {
+            users.push(vid.to_owned());
+        }
+        self.notify(realtime::AppTarget::Users(users), event);
+    }
+
+    pub fn broadcast_order_change(
+        &self,
+        order_id: &str,
+        customer_id: &str,
+        courier_id: Option<&str>,
+        vendor_id: Option<&str>,
+        order_event: OrderEvent,
+    ) {
+        let _ = self.events.send((order_id.to_owned(), order_event));
+        self.notify_order(
+            customer_id,
+            courier_id,
+            vendor_id,
+            AppEvent::OrderUpdated {
+                order_id: order_id.to_owned(),
+            },
+        );
+        if let Some(vid) = vendor_id {
+            self.notify(
+                realtime::AppTarget::Users(vec![vid.to_owned()]),
+                AppEvent::VendorQueueUpdated,
+            );
+        }
+    }
 }
 pub type App = Arc<AppState>;
 pub type Result<T> = std::result::Result<T, ApiError>;
@@ -342,6 +396,7 @@ pub fn router(s: App) -> Router {
             get(realtime::location).put(realtime::update_location),
         )
         .route("/api/orders/{id}/events", get(realtime::websocket))
+        .route("/api/events/ws", get(realtime::app_websocket))
         .route(
             "/api/rider/location/stream",
             get(realtime::tracking_websocket),

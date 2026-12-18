@@ -53,6 +53,10 @@ pub async fn create(
     )
     .await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Public,
+        suki_shared::realtime::AppEvent::CatalogUpdated,
+    );
     Ok(Json(Created { id: pid }))
 }
 pub async fn update(
@@ -89,6 +93,10 @@ pub async fn update(
     )
     .await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Public,
+        suki_shared::realtime::AppEvent::CatalogUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 
@@ -124,5 +132,9 @@ pub async fn availability(
     )
     .await?;
     tx.commit().await?;
+    s.notify(
+        realtime::AppTarget::Public,
+        suki_shared::realtime::AppEvent::CatalogUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }

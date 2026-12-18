@@ -405,6 +405,7 @@ pub async fn create(
             .bind(&line.item_id).bind(&oid).bind(line.product_id).bind(&line.vendor_id).bind(&line.name).bind(&line.unit)
             .bind(line.unit_price_centavos).bind(line.quantity_milli).bind(line.line_total_centavos).execute(&mut *tx).await?;
     }
+    let notify_vendor_id = vendor_id.clone();
     let snapshot = snapshots::store(
         &mut tx,
         &s,
@@ -428,6 +429,19 @@ pub async fn create(
         .await?;
     history(&mut tx, &u, &oid, status).await?;
     integrity::commit(tx, &s.integrity_key, &oid, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &u.id,
+        None,
+        notify_vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Status {
+            status: status.into(),
+        },
+    );
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(CheckoutResult {
         id: oid,
         replayed: false,
@@ -483,6 +497,13 @@ pub async fn assign(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        Some(&v.courier_id),
+        o.vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Resync,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 pub fn allowed_transition(from: &str, to: &str) -> bool {
@@ -580,9 +601,17 @@ pub async fn transition(
         }
     }
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
-    let _ = s
-        .events
-        .send((oid, OrderEvent::Status { status: v.status }));
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Status { status: v.status },
+    );
+    s.notify(
+        realtime::AppTarget::Admins,
+        suki_shared::realtime::AppEvent::AdminQueueUpdated,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 fn shopping(u: &User, o: &Order) -> Result<()> {
@@ -660,6 +689,13 @@ pub async fn purchase(
     sqlx::query("UPDATE order_items SET actual_quantity_milli=?,actual_unit_price_centavos=?,actual_cost_centavos=?,unavailable=? WHERE id=? AND order_id=?").bind(v.actual_quantity_milli).bind(v.actual_unit_price_centavos).bind(value).bind(v.unavailable).bind(&iid).bind(&oid).execute(&mut *tx).await?;
     audit(&mut tx,&u.id,"purchase.record",&iid,json!({"quantity_milli":v.actual_quantity_milli,"unit_price_centavos":v.actual_unit_price_centavos,"cost_centavos":value})).await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Resync,
+    );
     Ok(Json(PurchaseResult {
         cost_centavos: value,
     }))
@@ -742,6 +778,15 @@ pub async fn reconcile(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Status {
+            status: status.into(),
+        },
+    );
     Ok(Json(Reconciliation {
         status: status.into(),
         final_goods_centavos: total,
@@ -793,6 +838,13 @@ pub async fn decide_adjustment(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Resync,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 pub async fn propose_substitution(
@@ -838,6 +890,13 @@ pub async fn propose_substitution(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Resync,
+    );
     Ok(Json(Created { id: sid }))
 }
 pub async fn decide_substitution(
@@ -867,6 +926,13 @@ pub async fn decide_substitution(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Resync,
+    );
     Ok(Json(Acknowledged { ok: true }))
 }
 pub async fn propose_adjustment(
@@ -906,6 +972,15 @@ pub async fn propose_adjustment(
     )
     .await?;
     integrity::commit(tx, &s.integrity_key, &o.id, &u.id).await?;
+    s.broadcast_order_change(
+        &oid,
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        suki_shared::realtime::OrderEvent::Status {
+            status: "price_adjustment".into(),
+        },
+    );
     Ok(Json(Created { id: aid }))
 }
 

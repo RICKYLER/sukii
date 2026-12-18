@@ -8,12 +8,40 @@ use axum::{
     http::HeaderMap,
 };
 use futures_util::{SinkExt, StreamExt};
-pub use suki_shared::realtime::{ChatMessage, Cursor, MessageInput, Position};
+pub use suki_shared::realtime::{AppEvent, ChatMessage, Cursor, MessageInput, Position};
 use suki_shared::{
     auth::SessionToken,
     crypto::{CHAT_AUTH, hash_message},
     realtime::{CourierLocation, LocationSnapshot, PositionResult},
 };
+
+#[derive(Debug, Clone)]
+pub enum AppTarget {
+    Public,
+    Users(Vec<String>),
+    RidersAndAdmins,
+    Admins,
+}
+
+#[derive(Debug, Clone)]
+pub struct AppNotification {
+    pub target: AppTarget,
+    pub event: AppEvent,
+}
+
+impl AppNotification {
+    pub fn delivers_to(&self, user: Option<(&str, &str)>) -> bool {
+        match (&self.target, user) {
+            (AppTarget::Public, _) => true,
+            (AppTarget::Users(ids), Some((uid, role))) => {
+                role == "admin" || ids.iter().any(|id| id == uid)
+            }
+            (AppTarget::RidersAndAdmins, Some((_, role))) => matches!(role, "courier" | "admin"),
+            (AppTarget::Admins, Some((_, role))) => role == "admin",
+            _ => false,
+        }
+    }
+}
 async fn chat_access(s: &App, u: &User, oid: &str) -> Result<orders::Order> {
     let o = if u.role == "vendor" {
         sqlx::query_as::<_, orders::Order>("SELECT * FROM orders WHERE id=? AND vendor_id=?")
@@ -60,7 +88,8 @@ pub async fn send_message(
     Path(oid): Path<String>,
     Json(v): Json<MessageInput>,
 ) -> Result<Json<OrderEvent>> {
-    let oid = chat_access(&s, &u, &oid).await?.id;
+    let o = chat_access(&s, &u, &oid).await?;
+    let oid = o.id.clone();
     let content = text(&v.content, 1, 2000)?;
     let mut tx = s.db.begin().await?;
     if u.role == "vendor" {
@@ -129,7 +158,13 @@ pub async fn send_message(
             signature: Some(signature),
         }),
     };
-    let _ = s.events.send((oid, event.clone()));
+    let _ = s.events.send((oid.clone(), event.clone()));
+    s.notify_order(
+        &o.customer_id,
+        o.courier_id.as_deref(),
+        o.vendor_id.as_deref(),
+        AppEvent::MessageReceived { order_id: oid },
+    );
     Ok(Json(event))
 }
 pub async fn update_location(
@@ -425,4 +460,138 @@ pub async fn eta(
         duration_seconds: seconds.ceil() as i64,
         calculated_at: now(),
     }))
+}
+
+pub async fn app_websocket(
+    State(s): State<App>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Result<Response> {
+    if headers.get("origin").and_then(|v| v.to_str().ok()) != Some(&s.origin) {
+        return Err(ApiError::forbidden());
+    }
+    let auth = match crate::auth::session_token(&headers) {
+        Some(token) => Some((
+            crate::auth::authenticate_token(&s, &token, false).await?,
+            token,
+        )),
+        None => None,
+    };
+    Ok(ws
+        .max_message_size(4096)
+        .on_upgrade(move |socket| app_events_loop(socket, s, auth)))
+}
+
+async fn app_events_loop(socket: WebSocket, s: App, auth: Option<(User, SessionToken)>) {
+    let mut rx = s.app_events.subscribe();
+    let (mut output, mut input) = socket.split();
+    let mut timer = tokio::time::interval(std::time::Duration::from_secs(15));
+    let mut current_user = auth.as_ref().map(|(user, _)| user.clone());
+    loop {
+        tokio::select! {
+            incoming = input.next() => {
+                match incoming {
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    _ => {}
+                }
+            }
+            item = rx.recv() => {
+                match item {
+                    Ok(notification) => {
+                        let identity = current_user
+                            .as_ref()
+                            .map(|u| (u.id.as_str(), u.role.as_str()));
+                        if !notification.delivers_to(identity) {
+                            continue;
+                        }
+                        if !matches!(notification.target, AppTarget::Public)
+                            && let Some((ref user, ref token)) = auth
+                        {
+                            match crate::auth::authenticate_token(&s, token, true).await {
+                                Ok(refreshed) if refreshed.id == user.id => {
+                                    current_user = Some(refreshed);
+                                }
+                                _ => break,
+                            }
+                        }
+                        if output
+                            .send(Message::Text(
+                                serde_json::to_string(&notification.event)
+                                    .expect("serializable app event")
+                                    .into(),
+                            ))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if output
+                            .send(Message::Text(
+                                serde_json::to_string(&AppEvent::Resync)
+                                    .expect("serializable resync event")
+                                    .into(),
+                            ))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            _ = timer.tick() => {
+                if let Some((ref user, ref token)) = auth {
+                    match crate::auth::authenticate_token(&s, token, true).await {
+                        Ok(refreshed) if refreshed.id == user.id => {
+                            current_user = Some(refreshed);
+                        }
+                        _ => break,
+                    }
+                }
+                if output.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = output.close().await;
+}
+
+#[cfg(test)]
+mod app_event_tests {
+    use super::*;
+
+    #[test]
+    fn enforces_app_notification_privacy_boundaries() {
+        let catalog = AppNotification {
+            target: AppTarget::Public,
+            event: AppEvent::CatalogUpdated,
+        };
+        assert!(catalog.delivers_to(None));
+        assert!(catalog.delivers_to(Some(("cust-1", "customer"))));
+
+        let private_msg = AppNotification {
+            target: AppTarget::Users(vec!["cust-1".into(), "vendor-1".into()]),
+            event: AppEvent::MessageReceived {
+                order_id: "ord-1".into(),
+            },
+        };
+        assert!(!private_msg.delivers_to(None));
+        assert!(private_msg.delivers_to(Some(("cust-1", "customer"))));
+        assert!(private_msg.delivers_to(Some(("vendor-1", "vendor"))));
+        assert!(!private_msg.delivers_to(Some(("cust-2", "customer"))));
+        assert!(private_msg.delivers_to(Some(("admin-1", "admin"))));
+
+        let admin_only = AppNotification {
+            target: AppTarget::Admins,
+            event: AppEvent::AdminQueueUpdated,
+        };
+        assert!(!admin_only.delivers_to(None));
+        assert!(!admin_only.delivers_to(Some(("cust-1", "customer"))));
+        assert!(!admin_only.delivers_to(Some(("rider-1", "courier"))));
+        assert!(admin_only.delivers_to(Some(("admin-1", "admin"))));
+    }
 }

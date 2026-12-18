@@ -475,6 +475,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         r2: Some(r2),
         media_dir: std::env::temp_dir().join(format!("suki-media-{}", id())),
         events: tokio::sync::broadcast::channel(256).0,
+        app_events: tokio::sync::broadcast::channel(256).0,
     });
     let app = suki_api::router(s.clone());
     let uid = id();
@@ -1155,6 +1156,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         r2: None,
         media_dir: std::env::temp_dir().join(format!("suki-media-{}", id())),
         events: tokio::sync::broadcast::channel(4).0,
+        app_events: tokio::sync::broadcast::channel(4).0,
     });
     assert_eq!(
         call(

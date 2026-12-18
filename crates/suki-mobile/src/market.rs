@@ -1,4 +1,7 @@
-use crate::{Api, Page, State};
+use crate::{
+    Api, Page, State,
+    resilience::{BusyLease, CatalogLoadState, RetryPanel, user_error_hint},
+};
 use dioxus::{html::FileData, prelude::*};
 use suki_shared::{
     catalog::MAX_PHOTO_BYTES,
@@ -9,13 +12,16 @@ use suki_shared::{
 #[component]
 pub fn Market(favorites_only: bool) -> Element {
     let api = use_context::<Api>();
-    let mut state = use_context::<State>();
+    let state = use_context::<State>();
     let mut filter = use_signal(CatalogFilter::default);
     let mut drawer = use_signal(|| false);
-    let mut refreshing = use_signal(|| false);
+    let refreshing = use_signal(|| false);
     let chosen = filter();
+    let catalog_status = (state.catalog_status)();
+    let catalog_error = (state.catalog_error)();
     let favorites = state.favorites.read();
     let catalog = state.catalog.read();
+    let catalog_empty = catalog.is_empty();
     let vendors: std::collections::BTreeMap<_, _> =
         catalog.iter().map(|p| (&p.vendor_id, &p.vendor)).collect();
     let filtered = catalog
@@ -41,9 +47,9 @@ pub fn Market(favorites_only: bool) -> Element {
                     h2 { if favorites_only { "Your favorites" } else { "What’s on your list?" } }
                 }
                 if !favorites_only {
-                    button { class: "favorites-link", onclick: move |_| state.page.set(Page::Favorites), "♡  Favorites" }
+                    button { class: "favorites-link", onclick: move |_| crate::navigate(state, Page::Favorites, None), "♡  Favorites" }
                 } else {
-                    button { class: "quiet", onclick: move |_| state.page.set(Page::Market), "← Market" }
+                    button { class: "quiet", onclick: move |_| crate::navigate(state, Page::Market, None), "← Market" }
                 }
             }
             div { class: "search-row",
@@ -90,14 +96,59 @@ pub fn Market(favorites_only: bool) -> Element {
             }
             div { class: "section-heading picks-heading", h3 { if favorites_only { "Saved picks" } else { "Fresh from the stalls" } }
                 button { class: "quiet refresh-link", disabled: refreshing(), onclick: move |_| {
-                    let api = api.clone(); refreshing.set(true);
-                    async move { crate::refresh_catalog(&api, state).await; refreshing.set(false); }
-                }, "Refresh ↻" }
+                    let Some(lease) = BusyLease::try_enter(refreshing) else { return; };
+                    let api = api.clone();
+                    spawn(async move {
+                        let _lease = lease;
+                        crate::refresh_catalog(&api, state).await;
+                    });
+                }, if refreshing() { "Refreshing…" } else { "Refresh ↻" } }
+            }
+            if !catalog_empty && !catalog_error.is_empty() {
+                RetryPanel {
+                    message: format!("Catalog refresh failed: {catalog_error}"),
+                    busy: refreshing(),
+                    onretry: {
+                        let api = api.clone();
+                        move |_| {
+                            let Some(lease) = BusyLease::try_enter(refreshing) else { return; };
+                            let api = api.clone();
+                            spawn(async move {
+                                let _lease = lease;
+                                crate::refresh_catalog(&api, state).await;
+                            });
+                        }
+                    }
+                }
             }
             if filtered.is_empty() {
-                div { class: "empty market-empty", span { class: "empty-icon", "✳" }
-                    h3 { if favorites_only { "Nothing saved yet" } else { "No finds just yet" } }
-                    p { if favorites_only { "Tap the heart on a product to save it here." } else { "Try another search or category, or check back for fresh picks." } }
+                if catalog_empty && catalog_status == CatalogLoadState::Loading {
+                    p { class: "empty", role: "status", "Loading market…" }
+                } else if catalog_empty && catalog_status == CatalogLoadState::Failed {
+                    RetryPanel {
+                        message: if catalog_error.is_empty() {
+                            "Could not load the market catalog. Check your connection and retry.".into()
+                        } else {
+                            catalog_error
+                        },
+                        busy: refreshing(),
+                        onretry: {
+                            let api = api.clone();
+                            move |_| {
+                                let Some(lease) = BusyLease::try_enter(refreshing) else { return; };
+                                let api = api.clone();
+                                spawn(async move {
+                                    let _lease = lease;
+                                    crate::refresh_catalog(&api, state).await;
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    div { class: "empty market-empty", span { class: "empty-icon", "✳" }
+                        h3 { if favorites_only { "Nothing saved yet" } else { "No finds just yet" } }
+                        p { if favorites_only { "Tap the heart on a product to save it here." } else { "Try another search or category, or check back for fresh picks." } }
+                    }
                 }
             }
             div { class: "product-grid",
@@ -115,8 +166,9 @@ fn CustomerProductRequest() -> Element {
     let api = use_context::<Api>();
     let mut description = use_signal(String::new);
     let mut photos = use_signal(Vec::<FileData>::new);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut message = use_signal(String::new);
+    let mut is_error = use_signal(|| false);
     rsx! {
         section { class: "panel",
             p { class: "eyebrow", "CAN’T FIND IT?" }
@@ -124,21 +176,24 @@ fn CustomerProductRequest() -> Element {
             p { "Tell us what you’re looking for and attach up to three reference photos." }
             form { onsubmit: move |event| {
                 event.prevent_default();
-                if busy() { return; }
                 let selected = photos();
                 if selected.is_empty() || selected.len() > 3 {
+                    is_error.set(true);
                     message.set("Choose one to three photos.".into());
                     return;
                 }
                 let description_text = description().trim().to_owned();
                 if description_text.len() < 5 || description_text.len() > 1000 {
+                    is_error.set(true);
                     message.set("Description must be 5–1000 characters.".into());
                     return;
                 }
-                busy.set(true);
+                let Some(lease) = BusyLease::try_enter(busy) else { return; };
+                is_error.set(false);
                 message.set("Preparing your request…".into());
                 let api = api.clone();
                 spawn(async move {
+                    let _lease = lease;
                     let mut uploads = Vec::with_capacity(selected.len());
                     for file in selected {
                         match file.read_bytes().await {
@@ -148,8 +203,8 @@ fn CustomerProductRequest() -> Element {
                                 uploads.push(bytes.to_vec());
                             }
                             _ => {
+                                is_error.set(true);
                                 message.set("A photo could not be read or exceeds 5 MiB.".into());
-                                busy.set(false);
                                 return;
                             }
                         }
@@ -158,31 +213,45 @@ fn CustomerProductRequest() -> Element {
                         Ok(_) => {
                             description.set(String::new());
                             photos.set(Vec::new());
+                            is_error.set(false);
                             message.set("Product request submitted.".into());
                         }
-                        Err(error) => message.set(error.to_string()),
+                        Err(error) => {
+                            is_error.set(true);
+                            message.set(user_error_hint(&error).to_owned());
+                        }
                     }
-                    busy.set(false);
                 });
             },
                 label { "What product are you looking for?"
-                    textarea { required: true, maxlength: "1000", value: "{description}", oninput: move |event| description.set(event.value()) }
+                    textarea { required: true, disabled: busy(), maxlength: "1000", value: "{description}", oninput: move |event| description.set(event.value()) }
                 }
-                label { "Reference photos (up to 3)"
-                    input { r#type: "file", accept: "image/jpeg,image/png,image/webp", multiple: true, onchange: move |event| {
+                label { class: "file-trigger",
+                    span {
+                        if photos().is_empty() {
+                            "↑ Attach reference photos (up to 3 · max 5 MiB each)"
+                        } else {
+                            "✓ {photos().len()} photo(s) selected · click to change"
+                        }
+                    }
+                    input { class: "sr-file-input", r#type: "file", accept: "image/jpeg,image/png,image/webp", multiple: true, disabled: busy(), onchange: move |event| {
+                        if busy() { return; }
                         let selected = event.files().into_iter().take(4).collect::<Vec<_>>();
                         if selected.len() > 3 || selected.iter().any(|file| file.size() > MAX_PHOTO_BYTES as u64) {
                             photos.set(Vec::new());
+                            is_error.set(true);
                             message.set("Choose up to three photos, each no larger than 5 MiB.".into());
                         } else {
                             photos.set(selected);
+                            is_error.set(false);
                             message.set(String::new());
                         }
                     } }
                 }
-                if !photos().is_empty() { p { "{photos().len()} photo(s) selected" } }
-                button { class: "primary", disabled: busy(), "Submit product request" }
-                p { role: "status", "{message}" }
+                button { class: "primary", disabled: busy(), if busy() { "Submitting…" } else { "Submit product request" } }
+                if !message().is_empty() {
+                    p { role: if is_error() { "alert" } else { "status" }, "{message}" }
+                }
             }
         }
     }
@@ -217,7 +286,7 @@ fn ProductCard(product: Product) -> Element {
                 if let Some(photo) = photo {
                     img { src: "{photo}", alt: "", loading: "lazy" }
                 } else {
-                    div { class: "product-photo-placeholder", role: "img", aria_label: "No photo uploaded", "No photo uploaded" }
+                    div { class: "product-photo-placeholder", role: "img", aria_label: "No photo uploaded", "🧺" }
                 }
                 if let Some(label) = suki_shared::catalog::photo_freshness(product.photos_updated_at, crate::now()) {
                     span { class: "photo-chip", "{label}" if product.photo_count > 1 { " · {product.photo_count} photos" } }
@@ -234,10 +303,14 @@ fn ProductCard(product: Product) -> Element {
             div { class: "product-info",
                 small { "{product.vendor}" }
                 h3 { "{product.name}" }
-                if !product.local_name.is_empty() { p { class: "muted", "{product.local_name}" } }
+                if !product.local_name.is_empty() {
+                    p { class: "muted", "{product.local_name}" }
+                } else if !product.description.is_empty() {
+                    p { class: "muted", style: "display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;", "{product.description}" }
+                }
 
                 div { class: "line",
-                    span { strong { "{peso(price)}" } " / {product.unit}" }
+                    span { strong { class: "tnum", "{peso(price)}" } small { class: "muted", " / {product.unit}" } }
                     button { class: "primary", disabled: !product.available || state.pending.read().is_some(),
                         aria_label: "Add {product.name} to basket",
                         onclick: move |_| {
