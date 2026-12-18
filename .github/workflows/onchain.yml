@@ -16,25 +16,31 @@ permissions:
 
 concurrency:
   group: onchain-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
     name: Format, Clippy, and Solana program tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Anchor 0.30 / solana-client 1.18.26 fail to compile under Rust 1.100.1+ (! inference, rust#148922).
+      RUSTUP_TOOLCHAIN: "1.99.1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Install pinned Rust toolchain
-        run: rustup show
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
 
       - name: Check formatting
         run: cargo fmt --manifest-path onchain/Cargo.toml --all -- --check
 
-      - name: Run on-chain tests
-        run: cargo test --manifest-path onchain/Cargo.toml --workspace
+      - name: Check compilation
+        run: cargo check --manifest-path onchain/Cargo.toml --workspace
 
       - name: Run Clippy
         run: cargo clippy --manifest-path onchain/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Run on-chain tests
+        run: cargo test --manifest-path onchain/Cargo.toml --workspace

@@ -1,0 +1,58 @@
+name: Setup Android SDK and Gradle fallback
+description: Installs Java 17, verified Android command-line tools, SDK/NDK packages, and the Maven Central fallback script.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Java
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '17'
+
+    - name: Install Android command-line tools
+      shell: bash
+      run: |
+        set -euo pipefail
+        sdk_root="$RUNNER_TEMP/suki-android-sdk"
+        archive="$RUNNER_TEMP/android-command-line-tools.zip"
+        curl --fail --location --retry 5 --retry-all-errors --retry-delay 3 \
+          https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip \
+          --output "$archive"
+        echo "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583  $archive" | sha256sum --check
+        mkdir -p "$sdk_root/cmdline-tools"
+        unzip -q "$archive" -d "$sdk_root/cmdline-tools"
+        mv "$sdk_root/cmdline-tools/cmdline-tools" "$sdk_root/cmdline-tools/latest"
+        {
+          echo "ANDROID_HOME=$sdk_root"
+          echo "ANDROID_SDK_ROOT=$sdk_root"
+          echo "NDK_HOME=$sdk_root/ndk/27.2.12479018"
+        } >> "$GITHUB_ENV"
+
+    - name: Install Android SDK packages
+      shell: bash
+      run: |
+        sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        (set +o pipefail; yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > "$RUNNER_TEMP/android-licenses.log")
+        "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+
+    - name: Configure Gradle Maven Central fallback
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.gradle/init.d"
+        cat > "$HOME/.gradle/init.d/maven-central-fallback.gradle" <<'GRADLE'
+        gradle.beforeProject { project ->
+            project.buildscript.repositories {
+                maven {
+                    name = "GoogleMavenCentralMirror"
+                    url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+                }
+            }
+            project.repositories {
+                maven {
+                    name = "GoogleMavenCentralMirror"
+                    url = uri("https://maven-central.storage-download.googleapis.com/maven2")
+                }
+            }
+        }
+        GRADLE
