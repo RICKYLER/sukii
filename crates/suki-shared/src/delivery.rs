@@ -107,7 +107,16 @@ mod tests {
         let sub_gram = line_weight_milligrams(500, 501).and_then(grams_rounded_up);
         assert_eq!(sub_gram, Some(251));
 
-        let floor_fee = weighted_fee(3_000, 2_000).expect("floor example");
+        let floor_breakdown = crate::snapshots::delivery_breakdown(
+            "q".into(),
+            3_000,
+            Some(2_000),
+            MINIMUM_FEE_CENTAVOS,
+            DISTANCE_RATE_CENTAVOS,
+        )
+        .expect("floor breakdown");
+        let floor_fee = floor_breakdown.total_centavos;
+        let floor_top_up = floor_breakdown.floor_top_up_centavos;
         let toril_fee = weighted_fee(14_500, 5_500).expect("toril example");
         let above_floor_fee = weighted_fee(15_000, 10_000).expect("above floor example");
         let half_up_exact_fee = weighted_fee(15_000, 10_001).expect("half-up example");
@@ -138,7 +147,10 @@ mod tests {
                 "Goods `{}` (`{DEFAULT_MINIMUM_CENTAVOS}`)",
                 peso(DEFAULT_MINIMUM_CENTAVOS)
             ),
-            format!("**`{}`** (`{floor_fee}`, top-up `5400`)", peso(floor_fee)),
+            format!(
+                "**`{}`** (`{floor_fee}`, top-up `{floor_top_up}`)",
+                peso(floor_fee)
+            ),
             format!("**`{}`** (`{toril_fee}`)", peso(toril_fee)),
             format!("**`{}`** (`{above_floor_fee}`)", peso(above_floor_fee)),
             format!("**`{}`** (`{half_up_exact_fee}`)", peso(half_up_exact_fee)),

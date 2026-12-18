@@ -23,7 +23,7 @@ All current customer checkouts use weight-based quotes anchored at **Bankerohan 
   - Product selling-unit weight `unit_grams` must be in `1..=50_000` g (migration `0003_marketplace.sql` backfills earlier products to `1000` g).
   - Line weight is `line_weight_milligrams = unit_grams * quantity_milli`, summed across all order lines, then **rounded up** to whole grams via `grams_rounded_up(milligrams) = (milligrams + 999) / 1000`.
 - **Quote lifecycle & checkout validation:**
-  - Quotes expire after **10 minutes** (`600` seconds), are single-use, customer-owned, and limited to 15 active unconsumed quotes per customer.
+  - Quotes expire after **10 minutes** (`600` seconds), are single-use, customer-owned, and limited to 15 unexpired quotes per customer (consumed quotes still count toward the cap until expiration).
   - All lines in a weighted checkout order must belong to **one vendor stall**, and checkout revalidates product prices, availability, and exact `grams_rounded_up` total weight against the quote.
   - Supported payment methods: `gcash` and `cash_on_delivery`.
 
