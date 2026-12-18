@@ -23,12 +23,15 @@ jobs:
     name: Format, Clippy, and Solana program tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # Anchor 0.30 / solana-client 1.18.26 fail to compile under Rust 1.100.1+ (! inference, rust#148922).
+      RUSTUP_TOOLCHAIN: "1.99.1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Install pinned Rust toolchain
-        run: rustup show
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
 
       - name: Check formatting
         run: cargo fmt --manifest-path onchain/Cargo.toml --all -- --check
