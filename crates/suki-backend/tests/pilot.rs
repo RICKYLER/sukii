@@ -1485,7 +1485,18 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     .await;
     assert_eq!(call(&app,"PUT",&format!("{path}/items/{item}/purchase"),&courier,json!({"actual_quantity_milli":4000,"actual_unit_price_centavos":12000,"unavailable":false})).await.0,409);
     ok(&app,"PUT",&format!("{path}/items/{item}/purchase"),&courier,json!({"actual_quantity_milli":3000,"actual_unit_price_centavos":15000,"unavailable":false})).await;
-    assert_eq!(call(&app,"PUT",&format!("/api/vendor/items/{item}"),&vendor,json!({"available_quantity_milli":4000})).await.0,409);
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &format!("/api/vendor/items/{item}"),
+            &vendor,
+            json!({"available_quantity_milli":4000})
+        )
+        .await
+        .0,
+        409
+    );
     let rec = ok(
         &app,
         "POST",
