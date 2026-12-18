@@ -594,6 +594,25 @@ fn shopping(u: &User, o: &Order) -> Result<()> {
     }
     Ok(())
 }
+fn validate_vendor_quantity(
+    marketplace_order: bool,
+    available_quantity_milli: Option<i64>,
+    actual_quantity_milli: i64,
+) -> Result<()> {
+    if !marketplace_order {
+        return Ok(());
+    }
+    let available = available_quantity_milli.ok_or(ApiError::conflict(
+        "Vendor availability must be confirmed before recording a purchase",
+    ))?;
+    if actual_quantity_milli > available {
+        return Err(ApiError::conflict(
+            "Purchased quantity exceeds vendor-confirmed availability",
+        ));
+    }
+    Ok(())
+}
+
 pub async fn purchase(
     State(s): State<App>,
     u: User,
@@ -612,14 +631,15 @@ pub async fn purchase(
         return Err(ApiError::bad("Purchased quantity must be positive"));
     }
     let value = cost(v.actual_unit_price_centavos, v.actual_quantity_milli)?;
-    let item: Option<Item> = sqlx::query_as("SELECT * FROM order_items WHERE id=? AND order_id=?")
-        .bind(&iid)
-        .bind(&oid)
-        .fetch_optional(&mut *tx)
-        .await?;
-    if item.is_none() {
-        return Err(ApiError::bad("Item not found"));
-    }
+    let available: Option<(Option<i64>,)> = sqlx::query_as(
+        "SELECT available_quantity_milli FROM order_items WHERE id=? AND order_id=? FOR UPDATE",
+    )
+    .bind(&iid)
+    .bind(&oid)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let available = available.ok_or(ApiError::bad("Item not found"))?.0;
+    validate_vendor_quantity(o.vendor_id.is_some(), available, v.actual_quantity_milli)?;
     let proposed:Option<(i64,i64,String)>=sqlx::query_as("SELECT quantity_milli,unit_price_centavos,status FROM substitutions WHERE item_id=? ORDER BY id DESC LIMIT 1").bind(&iid).fetch_optional(&mut *tx).await?;
     if let Some((qty, price, status)) = proposed
         && (status == "pending"
@@ -898,5 +918,14 @@ mod tests {
         assert!(!allowed_transition("awaiting_payment", "shopping"));
         assert!(!allowed_transition("shopping", "delivered"));
         assert!(!allowed_transition("completed", "shopping"));
+    }
+
+    #[test]
+    fn marketplace_purchase_requires_and_respects_vendor_availability() {
+        assert!(validate_vendor_quantity(true, None, 1).is_err());
+        assert!(validate_vendor_quantity(true, Some(2_000), 2_001).is_err());
+        assert!(validate_vendor_quantity(true, Some(2_000), 2_000).is_ok());
+        assert!(validate_vendor_quantity(true, Some(2_000), 0).is_ok());
+        assert!(validate_vendor_quantity(false, None, 1).is_ok());
     }
 }
