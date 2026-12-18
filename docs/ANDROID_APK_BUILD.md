@@ -25,7 +25,7 @@ The app needs the Suki Axum API to be running and reachable. The APK does not co
 Use a Linux or macOS computer for the Android build. Install:
 
 1. Git.
-2. Rust via rustup (`rustup show` installs the pinned **1.99.1** toolchain from `rust-toolchain.toml`).
+2. Rust via rustup (run `cargo --version` or `rustc --version` from the repository to automatically install and select the pinned **1.99.1** toolchain from `rust-toolchain.toml`, then verify with `rustup show`).
 3. JDK 17.
 4. Android SDK Platform 35 and Android Build Tools 35.0.0.
 5. Android NDK 27.2.12479018.
