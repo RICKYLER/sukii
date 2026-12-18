@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: onchain-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
@@ -33,8 +33,11 @@ jobs:
       - name: Check formatting
         run: cargo fmt --manifest-path onchain/Cargo.toml --all -- --check
 
-      - name: Run on-chain tests
-        run: cargo test --manifest-path onchain/Cargo.toml --workspace
+      - name: Check compilation
+        run: cargo check --manifest-path onchain/Cargo.toml --workspace
 
       - name: Run Clippy
         run: cargo clippy --manifest-path onchain/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Run on-chain tests
+        run: cargo test --manifest-path onchain/Cargo.toml --workspace
