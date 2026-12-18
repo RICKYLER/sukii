@@ -14,6 +14,7 @@ pub mod product_photos;
 pub mod protected;
 pub mod realtime;
 pub mod reviews;
+pub mod schema;
 pub mod sessions;
 pub mod snapshots;
 pub mod storage;

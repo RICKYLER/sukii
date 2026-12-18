@@ -62,11 +62,14 @@ Inside the interactive MariaDB [(none)]> prompt, run the following SQL statement
 -- 1. Create the suki production database with UTF-8 encoding
 CREATE DATABASE IF NOT EXISTS suki CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 2. Create a dedicated application user
+-- 2. Create a DML-only runtime application user and a separate migration user
 CREATE USER IF NOT EXISTS 'suki_user'@'localhost' IDENTIFIED BY 'suki_password';
+GRANT SELECT, INSERT, UPDATE, DELETE ON suki.* TO 'suki_user'@'localhost';
 
--- 3. Grant full privileges on the suki database to suki_user
-GRANT ALL PRIVILEGES ON suki.* TO 'suki_user'@'localhost';
+CREATE USER IF NOT EXISTS 'suki_migrator'@'localhost' IDENTIFIED BY 'suki_migrator_password';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, TRIGGER,
+      CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE
+  ON suki.* TO 'suki_migrator'@'localhost';
 
 -- 4. Apply privilege changes and exit
 FLUSH PRIVILEGES;
@@ -93,7 +96,7 @@ Environment Variable Glossary
 
 5. Building and Launching the Application
 
-Setting up the local environment requires building the frontend WebAssembly interface followed by executing the Axum server binary. On startup, the backend automatically runs pending SQLx database migrations against the target MariaDB instance.
+Setting up the local environment requires building the frontend WebAssembly interface, running `suki-migrate` with `MIGRATION_DATABASE_URL`, and launching `suki-api` with the DML-only `DATABASE_URL`. (`suki-api` only verifies applied `_sqlx_migrations` read-only on startup.)
 
 Step 1: Compile Dioxus WebAssembly Frontend
 
@@ -102,7 +105,13 @@ From the root workspace directory, build the suki-mobile web assets:
 cd crates/suki-mobile && dx build --platform web --features web --locked && cd ../..
 
 
-Step 2: Launch the Backend API Server (suki-api)
+Step 2: Apply Migrations with `suki-migrate`
+
+MIGRATION_DATABASE_URL="mysql://suki_migrator:suki_migrator_password@localhost:3306/suki" \
+cargo run --locked -p suki-backend --bin suki-migrate
+
+
+Step 3: Launch the Backend API Server (suki-api)
 
 Run the backend service with environment variables and the web preview directory declared:
 

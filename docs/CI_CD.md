@@ -5,7 +5,7 @@
 The Rust workspace workflow is the required validation pipeline:
 - actionlint validates workflow syntax;
 - formatting, workspace compilation, Clippy and workspace tests run against the pinned Rust toolchain;
-- MariaDB 11.8 is provided for database-backed tests;
+- MariaDB 11.8 is provided for database-backed integration and least-privilege runtime verification tests;
 - Android and iOS native compile checks run in the native matrix.
 
 The security workflow audits locked Rust dependencies and scans the repository, Dockerfile and built backend image for high/critical findings. A failing security scan blocks the workflow; do not bypass it to publish a release.

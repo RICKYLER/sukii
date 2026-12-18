@@ -8,6 +8,7 @@ This checklist records deployment controls that cannot be proven by repository t
 - The configured origin must be HTTPS, contain only scheme/host/optional port, and have no credentials, path, query, or fragment.
 - Release builds require `COOKIE_SECURE=true`; insecure cookies are accepted only for localhost debug development.
 - `TRUSTED_PROXY_IPS` accepts exact IP addresses only. The application ignores forwarded client IP headers unless the TCP peer matches this allowlist.
+- `suki-api` does not execute schema DDL at startup; release builds reject startup if `MIGRATION_DATABASE_URL` is present in the runtime environment, and startup fails if `_sqlx_migrations` is missing, pending, or failed.
 - Keep the API listener inaccessible from the public internet except through the intended ingress.
 
 ## Verify at the hosting provider before production traffic
@@ -19,7 +20,7 @@ This checklist records deployment controls that cannot be proven by repository t
 - [ ] `TRUSTED_PROXY_IPS` contains only the actual source IPs observed by the API. Revalidate after infrastructure changes; do not use broad ranges or guessed addresses.
 - [ ] The API service is not directly reachable around the ingress.
 - [ ] MariaDB has no public listener; only the API and a separately controlled migration/backup path can connect.
-- [ ] Runtime DB credentials are separate from migration credentials and have only the privileges required by the running application.
+- [ ] Runtime DB credentials (`DATABASE_URL`) are separate from migration credentials (`MIGRATION_DATABASE_URL`), hold only `SELECT, INSERT, UPDATE, DELETE`, and are verified via `suki-migrate --verify-runtime`. Migration credentials are absent from the long-running API environment.
 - [ ] `DATABASE_URL`, `SUKI_INTEGRITY_KEY`, `DATA_ENCRYPTION_KEY`, `SESSION_SIGNING_KEY`, `COOKIE_SECURE`, and `APP_ORIGIN` are injected through the hosting provider's secret/configuration facility. Secret values are not committed or printed.
 - [ ] Production `APP_ORIGIN` exactly matches the browser-facing HTTPS origin.
 - [ ] Ingress limits request size, request rate, and WebSocket connections; application-local limits are not treated as distributed protection.

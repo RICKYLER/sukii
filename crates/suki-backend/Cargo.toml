@@ -12,6 +12,10 @@ name = "suki_api"
 name = "suki-api"
 path = "src/main.rs"
 
+[[bin]]
+name = "suki-migrate"
+path = "src/bin/suki_migrate.rs"
+
 [dependencies]
 suki-shared = { workspace = true, features = ["sqlx"] }
 axum = { version = "0.8.9", features = ["ws", "multipart"] }

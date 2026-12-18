@@ -2,7 +2,7 @@
 
 See the [setup guide](../../docs/SETUP.md) for database creation and native app builds. To start the API, copy `.env.example` to `.env` in this directory, set private environment values, and run `cargo run --locked`.
 
-Startup applies the versioned migrations before listening. The bootstrap administrator is created only when no administrator exists. New vendors remain pending until activated. Public registration cannot create administrators or couriers. An administrator may promote an existing account to courier or be assigned to an order.
+`suki-migrate` applies versioned SQLx migrations using `MIGRATION_DATABASE_URL`. `suki-api` only verifies applied `_sqlx_migrations` read-only at startup and runs with DML-only runtime credentials (`DATABASE_URL`). The bootstrap administrator is created only when no administrator exists. New vendors remain pending until activated. Public registration cannot create administrators or couriers. An administrator may promote an existing account to courier or be assigned to an order.
 
 The API binary is `suki-api`. Its image directory can be configured with `SUKI_IMAGE_DIR`. The optional development preview and the native client use the same API endpoints.
 
@@ -153,8 +153,8 @@ cargo test --locked -- --include-ignored
 
 ## Deployment, backups and operations
 
-1. Supply a protected production `DATABASE_URL`, exact HTTPS `APP_ORIGIN`, `COOKIE_SECURE=true`, restricted Maps key, and real GCash QR. Build `cargo build --release --locked -p suki-backend`. Keep the database on a private network. Terminate TLS at the ingress and forward `/api/`, `/images/`, and WebSocket upgrades.
-2. Apply migrations on a backed-up database before shifting traffic. Startup runs them automatically with SQLx's migration lock. Prefer a dedicated migration user and restricted runtime database permissions when splitting deployment duties.
+1. Supply a DML-only production `DATABASE_URL` (`SELECT, INSERT, UPDATE, DELETE` only; never include `MIGRATION_DATABASE_URL` in the runtime environment), exact HTTPS `APP_ORIGIN`, `COOKIE_SECURE=true`, restricted Maps key, and real GCash QR. Build `cargo build --release --locked -p suki-backend --bins`. Keep the database on a private network. Terminate TLS at the ingress and forward `/api/`, `/images/`, and WebSocket upgrades.
+2. Apply migrations on a backed-up database using `suki-migrate` (`MIGRATION_DATABASE_URL`) before shifting traffic, and verify runtime permissions with `suki-migrate --verify-runtime`. Keep migration credentials out of the long-running `suki-api` environment.
 3. Set an ingress request rate limit for registration/login and API traffic, body limits, WebSocket connection limits, and operational alerting. The built-in identity limits do not replace ingress abuse controls.
 4. Monitor `/api/health` (includes database connectivity), process health, route errors, failed payment reviews and backups. Use durable MariaDB storage. Graceful shutdown handles Ctrl-C; the process manager should send SIGINT and wait for in-flight operations.
 5. Store a private MariaDB defaults file (`chmod 600`) containing a `[client]` section and backup user credentials. Set `MYSQL_CNF`, `DATABASE_NAME` and run `crates/suki-backend/scripts/backup.sh /private/backups/suki.sql.gz`. Schedule it nightly before accepting real orders, encrypt backups off-host, restrict access, define retention, and alert on failure.

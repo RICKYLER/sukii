@@ -110,20 +110,26 @@ CREATE DATABASE suki
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
 
--- Dedicated application runtime user (loopback only)
-CREATE USER 'suki'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME';
-GRANT ALL PRIVILEGES ON suki.* TO 'suki'@'127.0.0.1';
+-- Dedicated DML-only application runtime user (loopback only — no DDL privileges)
+CREATE USER 'suki'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME_RUNTIME';
+GRANT SELECT, INSERT, UPDATE, DELETE ON suki.* TO 'suki'@'127.0.0.1';
+
+-- Dedicated schema-migration user used only by `suki-migrate` (kept out of /etc/suki/.env)
+CREATE USER 'suki_migrator'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME_MIGRATOR';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, TRIGGER,
+      CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE
+  ON suki.* TO 'suki_migrator'@'127.0.0.1';
 
 -- Separate test database (for integration tests only — not needed on a production-only server)
 -- CREATE DATABASE suki_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
--- GRANT ALL PRIVILEGES ON suki_test.* TO 'suki'@'127.0.0.1';
+-- GRANT ALL PRIVILEGES ON suki_test.* TO 'suki_migrator'@'127.0.0.1';
 
 FLUSH PRIVILEGES;
 EXIT;
 ```
 
 > [!NOTE]
-> `suki-api` runs SQLx migrations automatically at startup using an internal migration lock. You do **not** need to run migrations manually. The runtime user needs `CREATE TABLE`, `CREATE TRIGGER`, and `ALTER TABLE` during first startup for migrations; afterwards, `SELECT / INSERT / UPDATE / DELETE` is sufficient. For tighter security, use a migration user with elevated privileges for first startup only.
+> `suki-api` does **not** run DDL migrations at startup; it performs only a read-only `SELECT` against `_sqlx_migrations` to verify the schema matches the binary. Run `suki-migrate` with `MIGRATION_DATABASE_URL` (the `suki_migrator` identity) before starting or upgrading `suki-api`. MariaDB triggers created by `suki_migrator` execute under the migration definer, so `suki` needs only `SELECT, INSERT, UPDATE, DELETE`.
 
 ### 3.3 Harden MariaDB
 
@@ -191,6 +197,13 @@ EOF
 
 sudo chmod 600 /etc/suki/.env
 sudo chown suki:suki /etc/suki/.env   # assumes a 'suki' service user
+
+# Separate migration-only credentials (root/deploy-operator owned, never read by suki-api)
+sudo tee /etc/suki/migration.env > /dev/null << 'EOF'
+MIGRATION_DATABASE_URL=mysql://suki_migrator:CHANGE_ME_MIGRATOR@127.0.0.1:3306/suki
+EOF
+sudo chmod 600 /etc/suki/migration.env
+sudo chown root:root /etc/suki/migration.env
 ```
 
 
@@ -232,14 +245,14 @@ Build on the same OS / architecture as the production server (or use cross-compi
 
 ```bash
 # From the workspace root
-cargo build --release --locked -p suki-backend
+cargo build --release --locked -p suki-backend --bins
 ```
 
-The binary is at `target/release/suki-api`. Copy it to the server:
+The binaries are at `target/release/suki-api` and `target/release/suki-migrate`. Copy them to the server:
 
 ```bash
-scp target/release/suki-api user@your-server:/usr/local/bin/suki-api
-ssh user@your-server "sudo chmod 755 /usr/local/bin/suki-api"
+scp target/release/suki-api target/release/suki-migrate user@your-server:/tmp/
+ssh user@your-server "sudo install -m 755 /tmp/suki-api /usr/local/bin/suki-api && sudo install -m 755 /tmp/suki-migrate /usr/local/bin/suki-migrate && rm -f /tmp/suki-api /tmp/suki-migrate"
 ```
 
 > [!TIP]
@@ -281,11 +294,20 @@ ReadWritePaths=/var/lib/suki
 WantedBy=multi-user.target
 EOF
 
+# Run schema migrations explicitly before starting suki-api (using MIGRATION_DATABASE_URL)
+sudo env -a /etc/suki/migration.env /usr/local/bin/suki-migrate || \
+  sudo bash -c 'set -a; source /etc/suki/migration.env; /usr/local/bin/suki-migrate'
+
+# Verify runtime DATABASE_URL holds only DML privileges (cannot create, alter, drop, or trigger)
+sudo -u suki bash -c 'set -a; source /etc/suki/.env; /usr/local/bin/suki-migrate --verify-runtime'
+
 sudo systemctl daemon-reload
 sudo systemctl enable suki-api
 sudo systemctl start suki-api
 sudo systemctl status suki-api
 ```
+
+For container deployments (`Dockerfile`), run `/app/suki-migrate` in a separate one-shot pre-deploy job/container with `MIGRATION_DATABASE_URL` before launching or cutting traffic to `/app/suki-api` containers, and never pass `MIGRATION_DATABASE_URL` to the long-running API container (`suki-api` fails startup in release builds if `MIGRATION_DATABASE_URL` is present).
 
 ### 6.2 Verify Startup
 
@@ -294,7 +316,7 @@ sudo systemctl status suki-api
 curl --fail http://127.0.0.1:8080/api/health
 ```
 
-The binary applies all pending migrations before it begins accepting connections, so the first startup may take a few seconds.
+The binary verifies applied entries in `_sqlx_migrations` (read-only) before accepting connections; if migrations are pending or failed, startup aborts until `suki-migrate` completes cleanly.
 
 ### 6.3 View Logs
 
@@ -648,7 +670,7 @@ sudo chmod 600 /etc/suki/.mariadb-backup.cnf
 
 Use a separate, narrowly scoped restore account for the disposable `*_restore` database. Never grant the backup account write access to the production database.
 
-**Runtime database privilege limitation:** the current API runs SQLx migrations on every startup (`sqlx::migrate!().run(&db)`). Therefore its `DATABASE_URL` account needs schema-migration privileges as well as normal application access. Do not describe that account as DML-only. A true runtime/migration account split requires a separately controlled migration deployment step and a code/deployment change; that split is not implemented by this backup workstream. Until then, restrict the runtime account to the Suki database, keep MariaDB network access private, and protect `DATABASE_URL` as a production secret.
+**Runtime database privilege separation:** `suki-api` connects via `DATABASE_URL` with DML-only privileges (`SELECT, INSERT, UPDATE, DELETE`) and verifies `_sqlx_migrations` read-only at startup. Schema migrations run separately via `suki-migrate` using `MIGRATION_DATABASE_URL` (`suki_migrator`), which is kept out of the long-running API environment. Validate runtime grants with `suki-migrate --verify-runtime` (and keep backup/restore credentials separate as configured above).
 
 ---
 
@@ -740,17 +762,21 @@ A successful encrypted-file creation is not proof of recoverability. Record the 
 ```
 1. Take a validated database backup (run restore test on a copy).
 2. Stop ALL suki-api instances.
-3. Keep all writers stopped until the upgraded API passes its health check.
-4. Deploy the new binary to /usr/local/bin/suki-api.
-5. sudo systemctl start suki-api
-6. Watch logs: sudo journalctl -u suki-api -f
-7. curl --fail http://127.0.0.1:8080/api/health
-8. Resume traffic only after health check passes.
+3. Keep all writers stopped until migrations and the upgraded API health check pass.
+4. Install the new suki-api and suki-migrate binaries (or pull the new release container image).
+5. Run migrations with the migration-only identity (never grant DDL to the runtime user):
+     set -a && source /etc/suki/migration.env && /usr/local/bin/suki-migrate
+     # Or in Docker: docker run --rm --env-file /etc/suki/migration.env <image> /app/suki-migrate
+6. Confirm runtime privileges remain DML-only: suki-migrate --verify-runtime
+7. sudo systemctl start suki-api
+8. Watch logs: sudo journalctl -u suki-api -f
+9. curl --fail http://127.0.0.1:8080/api/health
+10. Resume traffic only after health check passes.
 ```
 
-### If Migration Fails at Startup
+### If Migration Fails
 
-Do **not** retry, truncate tables, or manually mark migrations complete. Instead:
+`suki-api` will refuse startup whenever `_sqlx_migrations` reports a failed (`success = 0`) or missing migration, ensuring unmigrated binaries cannot serve traffic and the runtime account never requires DDL privileges to recover. Do **not** retry migrations repeatedly, truncate tables, mark failed migrations successful, or temporarily grant DDL privileges to the runtime `DATABASE_URL` account. Instead, inspect using the migration/admin path:
 
 ```sql
 -- Check which migrations have applied
@@ -764,7 +790,7 @@ SHOW COLUMNS FROM chat_messages LIKE 'signature';
 SHOW TRIGGERS;
 ```
 
-Then restore your pre-upgrade backup to a fresh database, verify it, and run the migration against that database before switching the API.
+Then restore your pre-upgrade backup into a fresh database, verify the restored data, run `suki-migrate` against that database with `MIGRATION_DATABASE_URL`, and switch `DATABASE_URL` / start the matching `suki-api` release (or roll back to the previous `suki-api` binary against the restored pre-upgrade database) before resuming traffic.
 
 ---
 
@@ -811,7 +837,9 @@ Work through every item before accepting real orders or customer data.
 
 ### Infrastructure
 - [ ] MariaDB 11.8 LTS running and bound to loopback only
-- [ ] `suki-api` binary built with `--release --locked` from the correct Rust 1.99.1 toolchain
+- [ ] Runtime DB user (`DATABASE_URL`) has only `SELECT, INSERT, UPDATE, DELETE` on `suki.*` (verified with `suki-migrate --verify-runtime`), and `MIGRATION_DATABASE_URL` is absent from `/etc/suki/.env` and the runtime container
+- [ ] `suki-migrate` completed cleanly using `MIGRATION_DATABASE_URL` before starting `suki-api`
+- [ ] `suki-api` and `suki-migrate` binaries built with `--release --locked` from the correct Rust 1.99.1 toolchain
 - [ ] `SUKI_INTEGRITY_KEY` is a **fresh** 64-char hex value — not the sample from `.env`
 - [ ] `/etc/suki/.env` has mode `600` and is owned by the service user
 - [ ] `COOKIE_SECURE=true` confirmed in `.env`

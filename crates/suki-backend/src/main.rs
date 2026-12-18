@@ -27,6 +27,18 @@ fn validate_app_origin(
     Ok((origin.trim_end_matches('/').to_owned(), local))
 }
 
+fn validate_no_migration_credentials_in_runtime(
+    has_migration_url: bool,
+    production: bool,
+) -> Result<(), &'static str> {
+    if production && has_migration_url {
+        return Err(
+            "MIGRATION_DATABASE_URL must not be set in the long-running suki-api runtime environment",
+        );
+    }
+    Ok(())
+}
+
 fn validate_cookie_security(
     value: Option<&str>,
     production: bool,
@@ -69,16 +81,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(std::env::VarError::NotPresent) => suki_api::auth::AdminEmails::default(),
         Err(error) => return Err(error.into()),
     };
+    let production = !cfg!(debug_assertions);
+    validate_no_migration_credentials_in_runtime(
+        std::env::var_os("MIGRATION_DATABASE_URL").is_some(),
+        production,
+    )?;
     let db = sqlx::mysql::MySqlPoolOptions::new()
         .max_connections(15)
         .connect(&std::env::var("DATABASE_URL")?)
         .await?;
-    sqlx::migrate!("./migrations").run(&db).await?;
+    suki_api::schema::verify_migrations_applied(&db).await?;
     suki_api::protected::backfill(&db, &field_cipher)
         .await
         .map_err(|_| "Protected data migration or key validation failed")?;
     suki_api::auth::bootstrap(&db, &admin_emails).await?;
-    let production = !cfg!(debug_assertions);
     let (origin, local_origin) = validate_app_origin(std::env::var("APP_ORIGIN").ok(), production)?;
     let web_app_origin = match std::env::var("WEB_APP_URL") {
         Ok(value) => validate_app_origin(Some(value), production)?.0,
@@ -169,7 +185,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_app_origin, validate_cookie_security};
+    use super::{
+        validate_app_origin, validate_cookie_security, validate_no_migration_credentials_in_runtime,
+    };
 
     #[test]
     fn production_requires_explicit_https_origin() {
@@ -196,5 +214,12 @@ mod tests {
         assert!(validate_cookie_security(Some("false"), true, true).is_err());
         assert!(validate_cookie_security(Some("yes"), false, true).is_err());
         assert!(validate_cookie_security(None, true, false).is_err());
+    }
+
+    #[test]
+    fn production_runtime_rejects_migration_database_url() {
+        assert!(validate_no_migration_credentials_in_runtime(false, true).is_ok());
+        assert!(validate_no_migration_credentials_in_runtime(true, true).is_err());
+        assert!(validate_no_migration_credentials_in_runtime(true, false).is_ok());
     }
 }

@@ -8,7 +8,9 @@ Install Rust through [rustup](https://rustup.rs/); running `cargo` or `rustc` in
 CREATE DATABASE suki CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE DATABASE suki_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER 'suki'@'127.0.0.1' IDENTIFIED BY 'REPLACE_WITH_PRIVATE_PASSWORD';
-GRANT ALL PRIVILEGES ON suki.* TO 'suki'@'127.0.0.1';
+GRANT SELECT, INSERT, UPDATE, DELETE ON suki.* TO 'suki'@'127.0.0.1';
+CREATE USER 'suki_migrator'@'127.0.0.1' IDENTIFIED BY 'REPLACE_WITH_MIGRATOR_PASSWORD';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, TRIGGER, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE ON suki.* TO 'suki_migrator'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON suki_test.* TO 'suki'@'127.0.0.1';
 ```
 
@@ -16,12 +18,15 @@ GRANT ALL PRIVILEGES ON suki_test.* TO 'suki'@'127.0.0.1';
 cd crates/suki-backend
 cp .env.example .env
 chmod 600 .env
-# Edit .env with your private database settings.
+# Edit .env with your private runtime DATABASE_URL, then apply migrations explicitly:
+MIGRATION_DATABASE_URL="mysql://suki_migrator:REPLACE_WITH_MIGRATOR_PASSWORD@127.0.0.1:3306/suki" \
+  cargo run --locked -p suki-backend --bin suki-migrate
+cargo run --locked -p suki-backend --bin suki-migrate -- --verify-runtime
 cargo run --locked
 ```
 
 
-The API applies migrations before listening. Check `curl --fail http://localhost:8080/api/health`. From the workspace root use `cargo run --locked -p suki-backend` with variables supplied by the shell or your process manager. The sample environment describes administrator bootstrap. Remove bootstrap credentials after first startup.
+`suki-migrate` applies migrations before `suki-api` starts; `suki-api` only verifies applied `_sqlx_migrations` read-only at startup and never executes DDL. Check `curl --fail http://localhost:8080/api/health`. From the workspace root use `cargo run --locked -p suki-backend` with runtime variables supplied by the shell or your process manager (keep `MIGRATION_DATABASE_URL` out of production runtime environments). The sample environment describes administrator bootstrap. Remove bootstrap credentials after first startup.
 
 
 
@@ -46,7 +51,7 @@ Encryption covers saved address labels and locations, quote and order delivery l
 
 **Recover an interrupted integrity migration.** MariaDB commits schema changes separately, so startup can leave part of migration 0004, 0005, or 0008 applied. Before upgrading, stop all API instances and other writers and take a validated database backup. Keep writes stopped until the migrated API passes its health check.
 
-If startup fails during migration, stop retries and keep the failed database for inspection. Check the migration records and which schema objects already exist:
+If `suki-migrate` fails during migration, stop retries, do **not** grant DDL privileges to the runtime `DATABASE_URL` identity, and keep the failed database for inspection. Check the migration records and which schema objects already exist:
 
 ```sql
 SELECT version, success FROM _sqlx_migrations WHERE version IN (4, 5, 8);

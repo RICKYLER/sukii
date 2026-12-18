@@ -5,7 +5,7 @@ WORKDIR /app
 
 COPY . .
 
-RUN cargo build --release --locked -p suki-backend
+RUN cargo build --release --locked -p suki-backend --bins
 
 
 # Runtime stage
@@ -22,6 +22,7 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY --from=builder /app/target/release/suki-api /app/suki-api
+COPY --from=builder /app/target/release/suki-migrate /app/suki-migrate
 
 USER 65532:65532
 
@@ -30,4 +31,7 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl --fail --silent --show-error http://127.0.0.1:8080/api/health || exit 1
 
+# Run migrations separately before starting traffic:
+#   docker run --rm --env-file migration.env <image> /app/suki-migrate
+# Keep MIGRATION_DATABASE_URL out of the runtime container; supply only DML-only DATABASE_URL.
 CMD ["/app/suki-api"]
