@@ -27,6 +27,14 @@ pub async fn submit(
     Path(oid): Path<String>,
     Json(v): Json<Evidence>,
 ) -> Result<Json<EvidenceResult>> {
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::PaymentSubmit,
+        submit_inner(s, u, oid, v).await,
+    )
+}
+async fn submit_inner(s: App, u: User, oid: String, v: Evidence) -> Result<Json<EvidenceResult>> {
     u.require(&["customer"])?;
     let reference = text(&v.reference, 6, 100)?.to_uppercase();
     if !reference
@@ -37,7 +45,7 @@ pub async fn submit(
             "Reference must contain only letters, digits or hyphens",
         ));
     }
-    let mut tx = s.db.begin().await?;
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = orders::locked(&mut tx, &u, &oid).await?;
     if o.is_cod() {
         return Err(ApiError::conflict("This order uses cash on delivery"));
@@ -101,6 +109,14 @@ pub async fn verify(
     Path(pid): Path<String>,
     Json(v): Json<Verification>,
 ) -> Result<Json<StatusResult>> {
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::PaymentVerify,
+        verify_inner(s, u, pid, v).await,
+    )
+}
+async fn verify_inner(s: App, u: User, pid: String, v: Verification) -> Result<Json<StatusResult>> {
     // GCash approval is a financial control and must be performed by an allowlisted admin.
     // Couriers may collect COD cash, but cannot verify customer-submitted GCash evidence.
     // GCash evidence verification is an admin-only financial control; couriers collect COD only.
@@ -110,7 +126,7 @@ pub async fn verify(
         .fetch_optional(&s.db)
         .await?
         .ok_or(ApiError::bad("Payment not found"))?;
-    let mut tx = s.db.begin().await?;
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = orders::locked(&mut tx, &u, &oid).await?;
     if o.is_cod() {
         return Err(ApiError::forbidden());
@@ -121,6 +137,10 @@ pub async fn verify(
         .await?;
     if p.reference_hash.as_deref() != Some(&suki_shared::crypto::gcash_reference_hash(&p.reference))
     {
+        s.telemetry.record_order_op(
+            observability::OrderOp::IntegrityCheck,
+            observability::OpOutcome::Conflict,
+        );
         return Err(ApiError::conflict("GCash reference integrity check failed"));
     }
     if p.status != "under_verification" {
@@ -198,6 +218,19 @@ pub async fn refund(
     Path(rid): Path<String>,
     Json(v): Json<RefundReference>,
 ) -> Result<Json<Acknowledged>> {
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::RefundProcess,
+        refund_inner(s, u, rid, v).await,
+    )
+}
+async fn refund_inner(
+    s: App,
+    u: User,
+    rid: String,
+    v: RefundReference,
+) -> Result<Json<Acknowledged>> {
     u.require(&["admin"])?;
     let reference = text(&v.reference, 6, 100)?;
     let oid: String = sqlx::query_scalar("SELECT order_id FROM refunds WHERE id=?")
@@ -205,7 +238,7 @@ pub async fn refund(
         .fetch_optional(&s.db)
         .await?
         .ok_or(ApiError::bad("Refund not found"))?;
-    let mut tx = s.db.begin().await?;
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = orders::locked(&mut tx, &u, &oid).await?;
     if ![
         "ready_for_delivery",
@@ -262,8 +295,21 @@ pub async fn collect_cash(
     Path(oid): Path<String>,
     Json(input): Json<CashCollection>,
 ) -> Result<Json<Acknowledged>> {
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::CashCollection,
+        collect_cash_inner(s, u, oid, input).await,
+    )
+}
+async fn collect_cash_inner(
+    s: App,
+    u: User,
+    oid: String,
+    input: CashCollection,
+) -> Result<Json<Acknowledged>> {
     u.require(&["courier", "admin"])?;
-    let mut tx = s.db.begin().await?;
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = orders::locked(&mut tx, &u, &oid).await?;
     if o.courier_id.as_deref() != Some(&u.id) {
         return Err(ApiError::forbidden());
@@ -305,9 +351,22 @@ pub async fn settle_vendor(
     Path(oid): Path<String>,
     Json(input): Json<RefundReference>,
 ) -> Result<Json<Acknowledged>> {
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::VendorSettlement,
+        settle_vendor_inner(s, u, oid, input).await,
+    )
+}
+async fn settle_vendor_inner(
+    s: App,
+    u: User,
+    oid: String,
+    input: RefundReference,
+) -> Result<Json<Acknowledged>> {
     u.require(&["courier", "admin"])?;
     let reference = text(&input.reference, 6, 100)?;
-    let mut tx = s.db.begin().await?;
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = orders::locked(&mut tx, &u, &oid).await?;
     if o.courier_id.as_deref() != Some(&u.id) {
         return Err(ApiError::forbidden());

@@ -45,12 +45,7 @@ fn validate_cookie_security(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "suki_api=info".into()),
-        )
-        .init();
+    suki_api::observability::init_logging();
     let integrity_key = suki_shared::crypto::IntegrityKey::from_hex(
         &std::env::var("SUKI_INTEGRITY_KEY")
             .map_err(|_| "Set SUKI_INTEGRITY_KEY before starting the API")?,
@@ -102,6 +97,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
+    let allow_non_loopback_metrics =
+        std::env::var("SUKI_METRICS_ALLOW_NON_LOOPBACK").as_deref() == Ok("true");
+    let metrics_addr = suki_api::observability::validate_metrics_bind_addr(
+        std::env::var("METRICS_BIND_ADDR").ok().as_deref(),
+        allow_non_loopback_metrics,
+    )?;
+    let telemetry = Arc::new(suki_api::observability::Telemetry::new());
+    let mut r2 = suki_api::storage::R2::from_env()?;
+    if let Some(storage) = r2.as_mut() {
+        storage.set_telemetry(telemetry.clone());
+    }
     let s = Arc::new(AppState {
         db,
         rate_limits: Arc::new(suki_api::limits::RateLimits::from_env().map_err(
@@ -119,13 +125,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         maps_key: std::env::var("GOOGLE_MAPS_API_KEY").unwrap_or_default(),
         maps_url: std::env::var("GOOGLE_ROUTES_URL")
             .unwrap_or_else(|_| "https://routes.googleapis.com/directions/v2:computeRoutes".into()),
-        r2: suki_api::storage::R2::from_env()?,
+        r2,
         legacy_quotes: std::env::var("SUKI_ALLOW_LEGACY_QUOTES").as_deref() == Ok("true"),
         media_dir: std::env::var_os("SUKI_MEDIA_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "target/suki-media".into()),
         events: tokio::sync::broadcast::channel(256).0,
+        telemetry,
     });
+
+    let metrics_listener = match metrics_addr {
+        Some(addr) => {
+            let listener = tokio::net::TcpListener::bind(addr).await?;
+            tracing::info!(address = %listener.local_addr()?, "Suki metrics endpoint ready");
+            Some(listener)
+        }
+        None => {
+            tracing::info!("METRICS_BIND_ADDR not set; metrics available via /api/admin/metrics");
+            None
+        }
+    };
+    let metrics_state = s.clone();
 
     let listener = tokio::net::TcpListener::bind(
         std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
@@ -140,12 +160,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(preview) = std::env::var_os("SUKI_PREVIEW_DIR") {
         app = app.fallback_service(tower_http::services::ServeDir::new(preview));
     }
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        let _ = shutdown_tx.send(true);
+    });
+    if let Some(m_listener) = metrics_listener {
+        let mut m_rx = shutdown_rx.clone();
+        let m_app = suki_api::observability::metrics_router(metrics_state);
+        tokio::spawn(async move {
+            let _ = axum::serve(m_listener, m_app)
+                .with_graceful_shutdown(async move {
+                    let _ = m_rx.changed().await;
+                })
+                .await;
+        });
+    }
+    let mut api_rx = shutdown_rx;
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        tokio::signal::ctrl_c().await.ok();
+    .with_graceful_shutdown(async move {
+        let _ = api_rx.changed().await;
     })
     .await?;
     Ok(())

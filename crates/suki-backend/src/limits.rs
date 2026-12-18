@@ -84,6 +84,18 @@ impl RateLimits {
         self.check(format!("eta:{user_id}"), 2)
     }
 
+    pub fn is_healthy(&self) -> bool {
+        self.windows.lock().is_ok()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poison_for_test(&self) {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = self.windows.lock().expect("unpoisoned");
+            panic!("intentional test poison");
+        }));
+    }
+
     fn check(&self, key: String, limit: usize) -> Result<()> {
         let mut windows = self.windows.lock().map_err(|_| {
             ApiError(

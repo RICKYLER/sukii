@@ -14,7 +14,7 @@ const PREFIX: &str = "/images/vendor/";
 pub(crate) static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 fn storage_error(error: std::io::Error) -> ApiError {
-    tracing::error!(%error, "Vendor image storage failed");
+    tracing::error!(error = %observability::redact_sensitive(&error.to_string()), "Vendor image storage failed");
     ApiError(
         StatusCode::INTERNAL_SERVER_ERROR,
         "Image storage unavailable".into(),
@@ -150,7 +150,18 @@ async fn mutate(s: App, u: User, pid: Option<i64>, mut multipart: Multipart) -> 
     }
 
     let sanitized = if let Some(bytes) = contents {
-        Some(sanitize(bytes.to_vec(), upload).await?)
+        let img_start = std::time::Instant::now();
+        let res = sanitize(bytes.to_vec(), upload).await;
+        s.telemetry.record_worker(
+            observability::WorkerJob::ImageSanitize,
+            if res.is_ok() {
+                observability::WorkerOutcome::Ok
+            } else {
+                observability::WorkerOutcome::Failed
+            },
+            img_start.elapsed(),
+        );
+        Some(res?)
     } else {
         None
     };
@@ -385,7 +396,18 @@ pub async fn avatar(
     {
         return Err(ApiError::bad("Unexpected upload field"));
     }
-    let bytes = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await?;
+    let img_start = std::time::Instant::now();
+    let res = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await;
+    s.telemetry.record_worker(
+        observability::WorkerJob::ImageSanitize,
+        if res.is_ok() {
+            observability::WorkerOutcome::Ok
+        } else {
+            observability::WorkerOutcome::Failed
+        },
+        img_start.elapsed(),
+    );
+    let bytes = res?;
     let object_id = id();
     let key = format!("images/{object_id}.jpg");
     let r2 = s.r2.as_ref().ok_or(ApiError(
@@ -450,7 +472,18 @@ pub async fn upload_product(
     {
         return Err(ApiError::bad("Unexpected upload field"));
     }
-    let bytes = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await?;
+    let img_start = std::time::Instant::now();
+    let res = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await;
+    s.telemetry.record_worker(
+        observability::WorkerJob::ImageSanitize,
+        if res.is_ok() {
+            observability::WorkerOutcome::Ok
+        } else {
+            observability::WorkerOutcome::Failed
+        },
+        img_start.elapsed(),
+    );
+    let bytes = res?;
     let object_id = id();
     let key = format!("images/{object_id}.jpg");
     let r2 = s.r2.as_ref().ok_or(ApiError(

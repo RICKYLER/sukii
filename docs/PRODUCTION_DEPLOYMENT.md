@@ -218,7 +218,10 @@ sudo chown -R suki:suki /var/lib/suki
 | `GOOGLE_MAPS_API_KEY` | Required for checkout | `""` (checkout disabled) | Restricted server Routes API key |
 | `GOOGLE_ROUTES_URL` | No | `https://routes.googleapis.com/…` | Leave default |
 | `SUKI_MEDIA_DIR` | No | `target/suki-media` | `/var/lib/suki/vendor-images` |
-| `RUST_LOG` | No | `suki_api=info` | `suki_api=info,tower_http=info` |
+| `RUST_LOG` | No | `suki_api=info` | `suki_api=info` |
+| `SUKI_LOG_FORMAT` | No | `pretty` | `json` |
+| `METRICS_BIND_ADDR` | No | Unset (disabled) | `127.0.0.1:9090` (if scraping Prometheus locally) |
+| `SUKI_METRICS_ALLOW_NON_LOOPBACK` | No | `false` | Omit (`true` only on private VPC subnets with strict firewalling) |
 | `SUKI_ALLOW_LEGACY_QUOTES` | No | `false` (disabled) | Omit (keep disabled in production) |
 | `BOOTSTRAP_ADMIN_EMAIL` | First run only | — | Set once; **remove after first successful start** |
 | `BOOTSTRAP_ADMIN_PASSWORD` | First run only | — | Min 16 chars; **remove after first successful start** |
@@ -768,32 +771,43 @@ Then restore your pre-upgrade backup to a fresh database, verify it, and run the
 
 ## 15. Health Monitoring & Alerting
 
-### 15.1 Health Endpoint
+### 15.1 Health Endpoints (Liveness vs. Readiness)
 
 ```bash
-# Returns {"status":"ok"} when the API and DB connection are healthy
+# Process liveness (returns 200 OK while the HTTP server event loop is responsive)
+curl --fail https://your-domain.example/api/health/live
+
+# Service readiness (returns 200 OK with {"status":"ok","checks":{...}} or 503 if DB/limiter/media fails)
+curl --fail https://your-domain.example/api/health/ready
+# Alias for existing ingress/container checks:
 curl --fail https://your-domain.example/api/health
 ```
 
-Set up an external uptime monitor (UptimeRobot, Pingdom, Grafana Cloud) to poll `/api/health` every minute and alert on failure.
+Point container/restart liveness probes at `/api/health/live`, and point load balancers, smoke checks, and external uptime monitors (UptimeRobot, Pingdom, Grafana Cloud) at `/api/health/ready` (or `/api/health`) every minute to alert on dependency failures.
 
-### 15.2 systemd Process Monitoring
+### 15.2 Metrics, Structured Logging & Runbook
+
+- Set `SUKI_LOG_FORMAT=json` in production for structured, secret-redacted JSON log lines with `request_id` correlation (`X-Request-Id` header).
+- Query `GET /api/admin/metrics` (admin session required; Prometheus text `0.0.4` by default or `Accept: application/json`) or configure `METRICS_BIND_ADDR=127.0.0.1:9090` for an external Prometheus scraper.
+- See [OBSERVABILITY_AND_RUNBOOK.md](./OBSERVABILITY_AND_RUNBOOK.md) for the SLI definitions, bounded metric catalog, alert thresholds, and step-by-step response runbooks. Note that external metrics scraping, dashboards, and alert receivers must still be configured on your host/monitoring stack.
+
+### 15.3 systemd Process Monitoring
 
 ```bash
 # Alert if the service is not active
 systemctl is-active suki-api || send_alert "suki-api is down"
 ```
 
-### 15.3 Key Log Signals
+### 15.4 Key Log Signals
 
 | Log pattern | Meaning |
 |---|---|
-| `Suki API ready address=…` | Successful startup |
-| `database operation failed error=…` | DB connectivity issue |
-| `error=…` in route handler | Application-level error (review for data issues) |
-| `tower_http` 5xx entries | Unhandled errors reaching the router |
+| `Suki API ready` | Successful startup |
+| `HTTP request failed` (`error_category=...`) | `5xx` API failure correlated by `request_id` |
+| `database operation failed` (`op=...`) | MariaDB connectivity or query failure |
+| `integrity_check` / `payment_verify` conflict warnings | Order integrity or payment reference mismatch |
 
-### 15.4 Admin Operational Checks
+### 15.5 Admin Operational Checks
 
 After deployment and regularly during operations:
 - Review failed payment verifications via `GET /api/admin/payments/pending`.

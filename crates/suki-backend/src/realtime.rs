@@ -242,6 +242,7 @@ pub async fn websocket(
         .on_upgrade(move |socket| events(socket, s, u, oid, token)))
 }
 async fn events(socket: WebSocket, s: App, u: User, oid: String, token: SessionToken) {
+    let _ws_guard = s.telemetry.ws_opened(observability::WsChannel::OrderChat);
     let mut rx = s.events.subscribe();
     let (mut output, mut input) = socket.split();
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(15));
@@ -264,6 +265,11 @@ async fn events(socket: WebSocket, s: App, u: User, oid: String, token: SessionT
                         if output.send(Message::Text(serde_json::to_string(&value).expect("serializable order event").into())).await.is_err() { break; }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
+                        s.telemetry.record_worker(
+                            observability::WorkerJob::WsBroadcastLag,
+                            observability::WorkerOutcome::Rejected,
+                            std::time::Duration::ZERO,
+                        );
                         if !session_valid(&s, &u, &oid, &token).await { break; }
                         let _=output.send(Message::Text(serde_json::to_string(&OrderEvent::Resync).expect("serializable resync event").into())).await;
                     }
@@ -272,7 +278,14 @@ async fn events(socket: WebSocket, s: App, u: User, oid: String, token: SessionT
                 }
             }
             _ = timer.tick() => {
-                if !session_valid(&s, &u, &oid, &token).await { break; }
+                let tick_start = std::time::Instant::now();
+                let valid = session_valid(&s, &u, &oid, &token).await;
+                s.telemetry.record_worker(
+                    observability::WorkerJob::WsHeartbeat,
+                    if valid { observability::WorkerOutcome::Ok } else { observability::WorkerOutcome::Rejected },
+                    tick_start.elapsed(),
+                );
+                if !valid { break; }
                 if output.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
             }
         }
@@ -329,6 +342,7 @@ async fn tracking_valid(s: &App, u: &User, oid: &str, token: &SessionToken) -> b
 }
 
 async fn tracking(socket: WebSocket, s: App, u: User, oid: String, token: SessionToken) {
+    let _ws_guard = s.telemetry.ws_opened(observability::WsChannel::Tracking);
     let mut rx = s.events.subscribe();
     let (mut output, mut input) = socket.split();
     let mut timer = tokio::time::interval(std::time::Duration::from_secs(15));
@@ -352,11 +366,25 @@ async fn tracking(socket: WebSocket, s: App, u: User, oid: String, token: Sessio
                     if !tracking_valid(&s, &u, &oid, &token).await { break; }
                     if matches!(value, OrderEvent::Location(_)) && output.send(Message::Text(serde_json::to_string(&value).expect("serializable event").into())).await.is_err() { break; }
                 }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    s.telemetry.record_worker(
+                        observability::WorkerJob::WsBroadcastLag,
+                        observability::WorkerOutcome::Rejected,
+                        std::time::Duration::ZERO,
+                    );
+                }
                 Err(broadcast::error::RecvError::Closed) => break,
                 _ => {}
             },
             _ = timer.tick() => {
-                if !tracking_valid(&s, &u, &oid, &token).await || output.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
+                let tick_start = std::time::Instant::now();
+                let valid = tracking_valid(&s, &u, &oid, &token).await;
+                s.telemetry.record_worker(
+                    observability::WorkerJob::WsHeartbeat,
+                    if valid { observability::WorkerOutcome::Ok } else { observability::WorkerOutcome::Rejected },
+                    tick_start.elapsed(),
+                );
+                if !valid || output.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
             }
         }
     }
@@ -387,20 +415,54 @@ pub async fn eta(
     }
     s.rate_limits.eta(&u.id)?;
     let destination = order.destination(&s.field_cipher)?;
-    let response = s.client.post(&s.maps_url).header("X-Goog-Api-Key", &s.maps_key)
+    let eta_start = std::time::Instant::now();
+    let response = match s.client.post(&s.maps_url).header("X-Goog-Api-Key", &s.maps_key)
         .header("X-Goog-FieldMask", "routes.distanceMeters,routes.duration")
         .json(&json!({"origin":{"location":{"latLng":{"latitude":lat,"longitude":lng}}},"destination":{"location":{"latLng":{"latitude":destination.lat,"longitude":destination.lng}}},"travelMode":"DRIVE","routingPreference":"TRAFFIC_UNAWARE","computeAlternativeRoutes":false}))
-        .send().await.map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "Route service unavailable".into()))?;
+        .send().await
+    {
+        Ok(resp) => resp,
+        Err(err) => {
+            let outcome = observability::safe_reqwest_error(&err);
+            s.telemetry.record_external(
+                observability::ExternalProvider::GoogleRoutes,
+                outcome,
+                eta_start.elapsed(),
+            );
+            tracing::warn!(outcome = outcome.as_str(), "Google Routes ETA request failed");
+            return Err(ApiError(StatusCode::BAD_GATEWAY, "Route service unavailable".into()));
+        }
+    };
     if !response.status().is_success() {
+        s.telemetry.record_external(
+            observability::ExternalProvider::GoogleRoutes,
+            observability::ExternalOutcome::HttpError,
+            eta_start.elapsed(),
+        );
         return Err(ApiError(
             StatusCode::BAD_GATEWAY,
             "Route service unavailable".into(),
         ));
     }
-    let body: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|_| ApiError(StatusCode::BAD_GATEWAY, "Invalid route response".into()))?;
+    let body: serde_json::Value = match response.json().await {
+        Ok(body) => body,
+        Err(_) => {
+            s.telemetry.record_external(
+                observability::ExternalProvider::GoogleRoutes,
+                observability::ExternalOutcome::DecodeError,
+                eta_start.elapsed(),
+            );
+            return Err(ApiError(
+                StatusCode::BAD_GATEWAY,
+                "Invalid route response".into(),
+            ));
+        }
+    };
+    s.telemetry.record_external(
+        observability::ExternalProvider::GoogleRoutes,
+        observability::ExternalOutcome::Ok,
+        eta_start.elapsed(),
+    );
     let meters = body
         .pointer("/routes/0/distanceMeters")
         .and_then(|v| v.as_i64())

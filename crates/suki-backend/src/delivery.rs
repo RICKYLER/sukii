@@ -108,17 +108,55 @@ async fn quote_inner(
             settings.max_distance_meters,
         )
     } else {
-        let response=s.client.post(&s.maps_url).header("X-Goog-Api-Key",&s.maps_key).header("X-Goog-FieldMask","routes.distanceMeters").json(&json!({"origin":{"location":{"latLng":{"latitude":origin_lat,"longitude":origin_lng}}},"destination":{"location":{"latLng":{"latitude":v.lat,"longitude":v.lng}}},"travelMode":"DRIVE","routingPreference":"TRAFFIC_UNAWARE","computeAlternativeRoutes":false})).send().await.map_err(|_|ApiError(StatusCode::BAD_GATEWAY,"Route service unavailable; please retry".into()))?;
+        let route_start = std::time::Instant::now();
+        let send_res = s.client.post(&s.maps_url).header("X-Goog-Api-Key",&s.maps_key).header("X-Goog-FieldMask","routes.distanceMeters").json(&json!({"origin":{"location":{"latLng":{"latitude":origin_lat,"longitude":origin_lng}}},"destination":{"location":{"latLng":{"latitude":v.lat,"longitude":v.lng}}},"travelMode":"DRIVE","routingPreference":"TRAFFIC_UNAWARE","computeAlternativeRoutes":false})).send().await;
+        let response = match send_res {
+            Ok(resp) => resp,
+            Err(err) => {
+                let outcome = observability::safe_reqwest_error(&err);
+                s.telemetry.record_external(
+                    observability::ExternalProvider::GoogleRoutes,
+                    outcome,
+                    route_start.elapsed(),
+                );
+                tracing::warn!(outcome = outcome.as_str(), "Google Routes request failed");
+                return Err(ApiError(
+                    StatusCode::BAD_GATEWAY,
+                    "Route service unavailable; please retry".into(),
+                ));
+            }
+        };
         if !response.status().is_success() {
+            s.telemetry.record_external(
+                observability::ExternalProvider::GoogleRoutes,
+                observability::ExternalOutcome::HttpError,
+                route_start.elapsed(),
+            );
+            tracing::warn!(
+                status = response.status().as_u16(),
+                "Google Routes returned error status"
+            );
             return Err(ApiError(
                 StatusCode::BAD_GATEWAY,
                 "Road distance could not be verified; please retry".into(),
             ));
         }
-        let body: Value = response
-            .json()
-            .await
-            .map_err(|_| ApiError::bad("Invalid routing response"))?;
+        let body: Value = match response.json().await {
+            Ok(body) => body,
+            Err(_) => {
+                s.telemetry.record_external(
+                    observability::ExternalProvider::GoogleRoutes,
+                    observability::ExternalOutcome::DecodeError,
+                    route_start.elapsed(),
+                );
+                return Err(ApiError::bad("Invalid routing response"));
+            }
+        };
+        s.telemetry.record_external(
+            observability::ExternalProvider::GoogleRoutes,
+            observability::ExternalOutcome::Ok,
+            route_start.elapsed(),
+        );
         body.pointer("/routes/0/distanceMeters")
             .and_then(Value::as_i64)
             .filter(|m| *m > 0 && *m <= settings.max_distance_meters)

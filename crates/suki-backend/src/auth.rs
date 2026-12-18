@@ -253,6 +253,7 @@ pub async fn login(
             "Authentication is busy; retry shortly".into(),
         )
     })?;
+    let verify_start = std::time::Instant::now();
     let valid = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         PasswordHash::new(&phc)
@@ -265,6 +266,15 @@ pub async fn login(
     })
     .await
     .unwrap_or(false);
+    s.telemetry.record_worker(
+        observability::WorkerJob::Argon2Verify,
+        if valid {
+            observability::WorkerOutcome::Ok
+        } else {
+            observability::WorkerOutcome::Rejected
+        },
+        verify_start.elapsed(),
+    );
     let Some((uid, _, status, role, stored_email)) = row.filter(|_| valid) else {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
@@ -431,6 +441,7 @@ pub async fn forgot_password(
                 "subject": "Reset your Suki Davao password",
                 "text": format!("Open this link within 30 minutes to reset your Suki password:\n\n{reset_link}\n\nIf you did not request this, you can safely ignore this message.")
             });
+            let mail_start = std::time::Instant::now();
             let delivery = s
                 .client
                 .post("https://api.resend.com/emails")
@@ -439,13 +450,37 @@ pub async fn forgot_password(
                 .send()
                 .await;
             let failed = match delivery {
-                Ok(response) if response.status().is_success() => false,
+                Ok(response) if response.status().is_success() => {
+                    s.telemetry.record_external(
+                        observability::ExternalProvider::ResendEmail,
+                        observability::ExternalOutcome::Ok,
+                        mail_start.elapsed(),
+                    );
+                    false
+                }
                 Ok(response) => {
-                    tracing::warn!(status = %response.status(), "Password reset email provider rejected delivery");
+                    s.telemetry.record_external(
+                        observability::ExternalProvider::ResendEmail,
+                        observability::ExternalOutcome::HttpError,
+                        mail_start.elapsed(),
+                    );
+                    tracing::warn!(
+                        status = response.status().as_u16(),
+                        "Password reset email provider rejected delivery"
+                    );
                     true
                 }
                 Err(error) => {
-                    tracing::warn!(error = %error, "Failed to dispatch password reset email");
+                    let outcome = observability::safe_reqwest_error(&error);
+                    s.telemetry.record_external(
+                        observability::ExternalProvider::ResendEmail,
+                        outcome,
+                        mail_start.elapsed(),
+                    );
+                    tracing::warn!(
+                        outcome = outcome.as_str(),
+                        "Failed to dispatch password reset email"
+                    );
                     true
                 }
             };
@@ -456,10 +491,10 @@ pub async fn forgot_password(
                     .await?;
             }
         } else {
+            let _ = reset_link;
             tracing::info!(
                 user_id = %uid,
-                reset_link = %reset_link,
-                "Local development password reset link generated (no RESEND_API_KEY configured)"
+                "Local development password reset token issued (redacted; RESEND_API_KEY not configured)"
             );
         }
     }

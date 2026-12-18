@@ -1,10 +1,14 @@
-use crate::{ApiError, Result};
+use crate::{
+    ApiError, Result,
+    observability::{ExternalOutcome, ExternalProvider, Telemetry, redact_sensitive},
+};
 use aws_sdk_s3::{
     Client,
     config::{BehaviorVersion, Credentials, Region},
     primitives::ByteStream,
 };
 use axum::http::StatusCode;
+use std::{sync::Arc, time::Instant};
 
 #[derive(Clone)]
 pub struct R2 {
@@ -12,6 +16,7 @@ pub struct R2 {
     bucket: String,
     public_url: String,
     private_bucket: Option<String>,
+    telemetry: Option<Arc<Telemetry>>,
 }
 
 impl R2 {
@@ -135,7 +140,12 @@ impl R2 {
             bucket: bucket.to_owned(),
             public_url: public.as_str().trim_end_matches('/').to_owned(),
             private_bucket: None,
+            telemetry: None,
         })
+    }
+
+    pub fn set_telemetry(&mut self, telemetry: Arc<Telemetry>) {
+        self.telemetry = Some(telemetry);
     }
 
     pub fn has_private_bucket(&self) -> bool {
@@ -147,7 +157,9 @@ impl R2 {
             StatusCode::SERVICE_UNAVAILABLE,
             "Private photo storage is not configured".into(),
         ))?;
-        self.client
+        let start = Instant::now();
+        let res = self
+            .client
             .put_object()
             .bucket(bucket)
             .key(key)
@@ -155,14 +167,25 @@ impl R2 {
             .cache_control("private, no-store")
             .body(ByteStream::from(data))
             .send()
-            .await
-            .map_err(|error| {
-                tracing::error!(error = %error, "Private R2 upload failed");
-                ApiError(
-                    StatusCode::BAD_GATEWAY,
-                    "Private image storage unavailable".into(),
-                )
-            })?;
+            .await;
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.record_external(
+                ExternalProvider::R2Private,
+                if res.is_ok() {
+                    ExternalOutcome::Ok
+                } else {
+                    ExternalOutcome::HttpError
+                },
+                start.elapsed(),
+            );
+        }
+        res.map_err(|error| {
+            tracing::error!(error = %redact_sensitive(&error.to_string()), "Private R2 upload failed");
+            ApiError(
+                StatusCode::BAD_GATEWAY,
+                "Private image storage unavailable".into(),
+            )
+        })?;
         Ok(())
     }
 
@@ -171,11 +194,14 @@ impl R2 {
             StatusCode::SERVICE_UNAVAILABLE,
             "Private photo storage is not configured".into(),
         ))?;
-        self.get_from_bucket(bucket, key).await
+        self.get_from_bucket(bucket, key, ExternalProvider::R2Private)
+            .await
     }
 
     pub async fn put(&self, key: &str, data: Vec<u8>) -> Result<String> {
-        self.client
+        let start = Instant::now();
+        let res = self
+            .client
             .put_object()
             .bucket(&self.bucket)
             .key(key)
@@ -183,30 +209,59 @@ impl R2 {
             .cache_control("public, max-age=31536000, immutable")
             .body(ByteStream::from(data))
             .send()
-            .await
-            .map_err(|error| {
-                tracing::error!(error = %error, "R2 upload failed");
-                ApiError(StatusCode::BAD_GATEWAY, "Image storage unavailable".into())
-            })?;
+            .await;
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.record_external(
+                ExternalProvider::R2Public,
+                if res.is_ok() {
+                    ExternalOutcome::Ok
+                } else {
+                    ExternalOutcome::HttpError
+                },
+                start.elapsed(),
+            );
+        }
+        res.map_err(|error| {
+            tracing::error!(error = %redact_sensitive(&error.to_string()), "R2 upload failed");
+            ApiError(StatusCode::BAD_GATEWAY, "Image storage unavailable".into())
+        })?;
         Ok(format!("{}/{key}", self.public_url))
     }
 
     pub async fn get(&self, key: &str) -> Result<Vec<u8>> {
-        self.get_from_bucket(&self.bucket, key).await
+        self.get_from_bucket(&self.bucket, key, ExternalProvider::R2Public)
+            .await
     }
 
-    async fn get_from_bucket(&self, bucket: &str, key: &str) -> Result<Vec<u8>> {
-        let object = self
+    async fn get_from_bucket(
+        &self,
+        bucket: &str,
+        key: &str,
+        provider: ExternalProvider,
+    ) -> Result<Vec<u8>> {
+        let start = Instant::now();
+        let res = self
             .client
             .get_object()
             .bucket(bucket)
             .key(key)
             .send()
-            .await
-            .map_err(|error| {
-                tracing::error!(error = %error, "R2 read failed");
-                ApiError(StatusCode::BAD_GATEWAY, "Image storage unavailable".into())
-            })?;
+            .await;
+        if let Some(telemetry) = &self.telemetry {
+            telemetry.record_external(
+                provider,
+                if res.is_ok() {
+                    ExternalOutcome::Ok
+                } else {
+                    ExternalOutcome::HttpError
+                },
+                start.elapsed(),
+            );
+        }
+        let object = res.map_err(|error| {
+            tracing::error!(error = %redact_sensitive(&error.to_string()), "R2 read failed");
+            ApiError(StatusCode::BAD_GATEWAY, "Image storage unavailable".into())
+        })?;
         // Re-encoded uploads are limited to 5 MiB; never buffer unbounded remote objects.
         if object
             .content_length()

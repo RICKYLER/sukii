@@ -475,6 +475,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         r2: Some(r2),
         media_dir: std::env::temp_dir().join(format!("suki-media-{}", id())),
         events: tokio::sync::broadcast::channel(256).0,
+        telemetry: Default::default(),
     });
     let app = suki_api::router(s.clone());
     let uid = id();
@@ -1155,6 +1156,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         r2: None,
         media_dir: std::env::temp_dir().join(format!("suki-media-{}", id())),
         events: tokio::sync::broadcast::channel(4).0,
+        telemetry: Default::default(),
     });
     assert_eq!(
         call(
@@ -1171,6 +1173,26 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     assert_eq!(
         ok(&app, "GET", "/api/health", "", Value::Null).await["status"],
         "ok"
+    );
+    assert_eq!(
+        ok(&app, "GET", "/api/health/live", "", Value::Null).await["status"],
+        "ok"
+    );
+    assert_eq!(
+        ok(&app, "GET", "/api/health/ready", "", Value::Null).await["checks"]["database"],
+        "ok"
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/admin/metrics", &customer, Value::Null)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/admin/metrics", &admin, Value::Null)
+            .await
+            .0,
+        200
     );
     let q = quote(&app, &customer).await;
     assert_eq!(q["distance_meters"], 1234);

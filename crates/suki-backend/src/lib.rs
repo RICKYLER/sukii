@@ -8,6 +8,7 @@ pub mod integrity;
 pub mod limits;
 pub mod media;
 pub mod oauth;
+pub mod observability;
 pub mod orders;
 pub mod payments;
 pub mod product_photos;
@@ -54,6 +55,7 @@ pub struct AppState {
     pub media_dir: std::path::PathBuf,
     pub r2: Option<storage::R2>,
     pub events: broadcast::Sender<(String, OrderEvent)>,
+    pub telemetry: Arc<observability::Telemetry>,
 }
 pub type App = Arc<AppState>;
 pub type Result<T> = std::result::Result<T, ApiError>;
@@ -72,7 +74,12 @@ impl ApiError {
 }
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(ErrorResponse { error: self.1 })).into_response()
+        let category = observability::ErrorCategory::from_status(self.0);
+        let mut response = (self.0, Json(ErrorResponse { error: self.1 })).into_response();
+        if let Some(category) = category {
+            response.extensions_mut().insert(category);
+        }
+        response
     }
 }
 impl From<sqlx::Error> for ApiError {
@@ -82,7 +89,7 @@ impl From<sqlx::Error> for ApiError {
         {
             return Self::conflict("A record with these details already exists");
         }
-        tracing::error!(error=%e,"database operation failed");
+        tracing::error!(error = %observability::redact_sensitive(&e.to_string()), "database operation failed");
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Database operation failed".into(),
@@ -182,7 +189,7 @@ async fn safety(
             );
             res.headers_mut().insert(
                 "access-control-allow-headers",
-                "Content-Type, X-Suki-Request, Authorization"
+                "Content-Type, X-Suki-Request, Authorization, X-Request-Id"
                     .parse()
                     .unwrap(),
             );
@@ -230,7 +237,9 @@ pub fn router(s: App) -> Router {
         )
         .route("/api/vendor/items", get(vendors::items))
         .route("/api/vendor/items/{id}", put(vendors::confirm))
-        .route("/api/health", get(health))
+        .route("/api/health", get(observability::readiness))
+        .route("/api/health/ready", get(observability::readiness))
+        .route("/api/health/live", get(observability::liveness))
         .route("/api/vendor/goods/{id}/price", patch(media::change_price))
         .route(
             "/api/vendor/goods/{id}/availability",
@@ -374,6 +383,7 @@ pub fn router(s: App) -> Router {
                 .route("/audit", get(admin::logs))
                 .route("/orders/{id}/integrity", get(integrity::inspect))
                 .route("/payments/pending", get(payments::pending))
+                .route("/metrics", get(observability::admin_metrics))
                 .layer(middleware::from_fn_with_state(
                     s.clone(),
                     auth::require_admin_auth,
@@ -381,7 +391,7 @@ pub fn router(s: App) -> Router {
         )
         .route("/api/orders/{id}/expenses", post(admin::expense))
         .layer(DefaultBodyLimit::max(32 * 1024))
-        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .route_layer(middleware::from_fn(observability::capture_matched_route))
         .layer(middleware::from_fn_with_state(s.clone(), limits::enforce))
         .layer(middleware::from_fn_with_state(s.clone(), safety))
         .merge(
@@ -405,18 +415,16 @@ pub fn router(s: App) -> Router {
                 .layer(DefaultBodyLimit::max(
                     (suki_shared::catalog::MAX_PHOTO_BYTES * 3) + 32 * 1024,
                 ))
+                .route_layer(middleware::from_fn(observability::capture_matched_route))
                 .layer(middleware::from_fn_with_state(s.clone(), limits::enforce))
                 .layer(middleware::from_fn_with_state(s.clone(), safety)),
         )
         .route("/images/vendor/{name}", get(media::photo))
+        .layer(middleware::from_fn_with_state(
+            s.clone(),
+            observability::http_telemetry,
+        ))
         .with_state(s)
-}
-
-async fn health(State(s): State<App>) -> Result<Json<StatusResult>> {
-    sqlx::query("SELECT 1").execute(&s.db).await?;
-    Ok(Json(StatusResult {
-        status: "ok".into(),
-    }))
 }
 
 #[cfg(test)]

@@ -219,6 +219,18 @@ struct Quote {
 pub async fn create(
     State(s): State<App>,
     u: User,
+    v: Json<Checkout>,
+) -> Result<Json<CheckoutResult>> {
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::Checkout,
+        create_inner(s, u, v).await,
+    )
+}
+async fn create_inner(
+    s: App,
+    u: User,
     Json(mut v): Json<Checkout>,
 ) -> Result<Json<CheckoutResult>> {
     u.require(&["customer"])?;
@@ -234,7 +246,7 @@ pub async fn create(
         return Err(ApiError::bad("Duplicate product lines"));
     }
     let digest = hash(&serde_json::to_string(&v).unwrap());
-    let mut tx = s.db.begin().await?;
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     // Serialize a customer's order submissions before looking up the idempotency key.
     sqlx::query("SELECT id FROM users WHERE id=? FOR UPDATE")
         .bind(&u.id)
@@ -500,7 +512,17 @@ pub async fn transition(
     Path(oid): Path<String>,
     Json(v): Json<Status>,
 ) -> Result<Json<Acknowledged>> {
-    let mut tx = s.db.begin().await?;
+    let is_cancel = v.status == "canceled";
+    let telemetry = s.telemetry.clone();
+    let res = transition_inner(s, u, oid, v).await;
+    if is_cancel {
+        observability::record_order_result(&telemetry, observability::OrderOp::Cancel, res)
+    } else {
+        res
+    }
+}
+async fn transition_inner(s: App, u: User, oid: String, v: Status) -> Result<Json<Acknowledged>> {
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = locked(&mut tx, &u, &oid).await?;
     if v.status == "canceled" {
         if ["completed", "delivered", "canceled"].contains(&o.status.as_str())
@@ -691,7 +713,15 @@ pub async fn reconcile(
     u: User,
     Path(oid): Path<String>,
 ) -> Result<Json<Reconciliation>> {
-    let mut tx = s.db.begin().await?;
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::Reconcile,
+        reconcile_inner(s, u, oid).await,
+    )
+}
+async fn reconcile_inner(s: App, u: User, oid: String) -> Result<Json<Reconciliation>> {
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = locked(&mut tx, &u, &oid).await?;
     shopping(&u, &o)?;
     let items: Vec<Item> = sqlx::query_as("SELECT * FROM order_items WHERE order_id=?")
@@ -754,8 +784,22 @@ pub async fn decide_adjustment(
     Path((oid, aid)): Path<(String, String)>,
     Json(v): Json<Decision>,
 ) -> Result<Json<Acknowledged>> {
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::AdjustmentDecide,
+        decide_adjustment_inner(s, u, oid, aid, v).await,
+    )
+}
+async fn decide_adjustment_inner(
+    s: App,
+    u: User,
+    oid: String,
+    aid: String,
+    v: Decision,
+) -> Result<Json<Acknowledged>> {
     u.require(&["customer"])?;
-    let mut tx = s.db.begin().await?;
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = locked(&mut tx, &u, &oid).await?;
     if o.status != "price_adjustment" {
         return Err(ApiError::conflict(
@@ -846,8 +890,22 @@ pub async fn decide_substitution(
     Path((oid, sid)): Path<(String, String)>,
     Json(v): Json<Decision>,
 ) -> Result<Json<Acknowledged>> {
+    let telemetry = s.telemetry.clone();
+    observability::record_order_result(
+        &telemetry,
+        observability::OrderOp::SubstitutionDecide,
+        decide_substitution_inner(s, u, oid, sid, v).await,
+    )
+}
+async fn decide_substitution_inner(
+    s: App,
+    u: User,
+    oid: String,
+    sid: String,
+    v: Decision,
+) -> Result<Json<Acknowledged>> {
     u.require(&["customer"])?;
-    let mut tx = s.db.begin().await?;
+    let mut tx = observability::begin_tx(&s.db, &s.telemetry).await?;
     let o = locked(&mut tx, &u, &oid).await?;
     if o.status != "shopping" {
         return Err(ApiError::conflict("Order is not shopping"));

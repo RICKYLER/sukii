@@ -221,6 +221,7 @@ pub async fn google_callback(
     .collect::<Vec<_>>()
     .join("&");
 
+    let token_start = std::time::Instant::now();
     let token_resp = s
         .client
         .post("https://oauth2.googleapis.com/token")
@@ -228,7 +229,17 @@ pub async fn google_callback(
         .body(form_body)
         .send()
         .await
-        .map_err(|_| {
+        .map_err(|err| {
+            let outcome = observability::safe_reqwest_error(&err);
+            s.telemetry.record_external(
+                observability::ExternalProvider::GoogleOauth,
+                outcome,
+                token_start.elapsed(),
+            );
+            tracing::warn!(
+                outcome = outcome.as_str(),
+                "Google OAuth token exchange failed"
+            );
             ApiError(
                 StatusCode::BAD_GATEWAY,
                 "Unable to reach Google OAuth".into(),
@@ -236,6 +247,11 @@ pub async fn google_callback(
         })?;
 
     if !token_resp.status().is_success() {
+        s.telemetry.record_external(
+            observability::ExternalProvider::GoogleOauth,
+            observability::ExternalOutcome::HttpError,
+            token_start.elapsed(),
+        );
         return Ok(redirect_with_error(
             &cfg.web_redirect_base,
             "Google authorization exchange failed.",
@@ -243,19 +259,37 @@ pub async fn google_callback(
     }
 
     let tokens: GoogleTokenResponse = token_resp.json().await.map_err(|_| {
+        s.telemetry.record_external(
+            observability::ExternalProvider::GoogleOauth,
+            observability::ExternalOutcome::DecodeError,
+            token_start.elapsed(),
+        );
         ApiError(
             StatusCode::BAD_GATEWAY,
             "Invalid Google token payload".into(),
         )
     })?;
+    s.telemetry.record_external(
+        observability::ExternalProvider::GoogleOauth,
+        observability::ExternalOutcome::Ok,
+        token_start.elapsed(),
+    );
 
+    let info_start = std::time::Instant::now();
     let userinfo_resp = s
         .client
         .get("https://openidconnect.googleapis.com/v1/userinfo")
         .bearer_auth(&tokens.access_token)
         .send()
         .await
-        .map_err(|_| {
+        .map_err(|err| {
+            let outcome = observability::safe_reqwest_error(&err);
+            s.telemetry.record_external(
+                observability::ExternalProvider::GoogleOauth,
+                outcome,
+                info_start.elapsed(),
+            );
+            tracing::warn!(outcome = outcome.as_str(), "Google OAuth userinfo failed");
             ApiError(
                 StatusCode::BAD_GATEWAY,
                 "Unable to verify Google profile".into(),
@@ -263,6 +297,11 @@ pub async fn google_callback(
         })?;
 
     if !userinfo_resp.status().is_success() {
+        s.telemetry.record_external(
+            observability::ExternalProvider::GoogleOauth,
+            observability::ExternalOutcome::HttpError,
+            info_start.elapsed(),
+        );
         return Ok(redirect_with_error(
             &cfg.web_redirect_base,
             "Unable to read verified Google profile.",
@@ -270,11 +309,21 @@ pub async fn google_callback(
     }
 
     let info: GoogleUserInfo = userinfo_resp.json().await.map_err(|_| {
+        s.telemetry.record_external(
+            observability::ExternalProvider::GoogleOauth,
+            observability::ExternalOutcome::DecodeError,
+            info_start.elapsed(),
+        );
         ApiError(
             StatusCode::BAD_GATEWAY,
             "Invalid Google userinfo JSON".into(),
         )
     })?;
+    s.telemetry.record_external(
+        observability::ExternalProvider::GoogleOauth,
+        observability::ExternalOutcome::Ok,
+        info_start.elapsed(),
+    );
 
     if !info.email_verified {
         return Ok(redirect_with_error(

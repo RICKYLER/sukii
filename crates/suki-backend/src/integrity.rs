@@ -209,6 +209,17 @@ pub async fn inspect(
         _ => SnapshotVerification::Invalid,
     };
     tx.commit().await?;
+    let anomaly = invalid_transaction.is_some()
+        || invalid_message.is_some()
+        || matches!(snapshot, SnapshotVerification::Invalid);
+    s.telemetry.record_order_op(
+        observability::OrderOp::IntegrityCheck,
+        if anomaly {
+            observability::OpOutcome::Conflict
+        } else {
+            observability::OpOutcome::Ok
+        },
+    );
     Ok(Json(IntegrityReport {
         order_id: order,
         transactions_verified: verified,

@@ -40,7 +40,9 @@ All paths begin `/api`. Authenticated calls use `suki_session`; mutations requir
 
 | Method | Path | Access / body |
 | --- | --- | --- |
-| GET | `/health` | Database readiness |
+| GET | `/health`, `/health/ready` | Database, limiter & media readiness |
+| `/health/live` | Process liveness (`200 OK` while HTTP loop responds) |
+| `/admin/metrics` | Admin-only Prometheus (`0.0.4`) or JSON (`Accept: application/json`) telemetry |
 | POST | `/auth/register` | `{name,email,phone,password,role,shop_name?}`; role customer/vendor, password 12–128 bytes |
 | POST | `/auth/login` | `{email,password}`; sets access and refresh cookies |
 | POST | `/auth/refresh` | Rotates the refresh cookie and issues a new access cookie |
@@ -155,7 +157,7 @@ cargo test --locked -- --include-ignored
 1. Supply a protected production `DATABASE_URL`, exact HTTPS `APP_ORIGIN`, `COOKIE_SECURE=true`, restricted Maps key, and real GCash QR. Build `cargo build --release --locked -p suki-backend`. Keep the database on a private network. Terminate TLS at the ingress and forward `/api/`, `/images/`, and WebSocket upgrades.
 2. Apply migrations on a backed-up database before shifting traffic. Startup runs them automatically with SQLx's migration lock. Prefer a dedicated migration user and restricted runtime database permissions when splitting deployment duties.
 3. Set an ingress request rate limit for registration/login and API traffic, body limits, WebSocket connection limits, and operational alerting. The built-in identity limits do not replace ingress abuse controls.
-4. Monitor `/api/health` (includes database connectivity), process health, route errors, failed payment reviews and backups. Use durable MariaDB storage. Graceful shutdown handles Ctrl-C; the process manager should send SIGINT and wait for in-flight operations.
+4. Monitor `/api/health/live` (process responsiveness), `/api/health/ready` or `/api/health` (MariaDB, rate limiter, and media storage readiness), and `/api/admin/metrics` (or optional loopback `METRICS_BIND_ADDR`), along with process logs (`SUKI_LOG_FORMAT=json`) and nightly backups. See [OBSERVABILITY_AND_RUNBOOK.md](../../docs/OBSERVABILITY_AND_RUNBOOK.md) for SLIs, alert thresholds, redaction rules, and incident runbooks. Use durable MariaDB storage. Graceful shutdown handles Ctrl-C; the process manager should send SIGINT and wait for in-flight operations.
 5. Store a private MariaDB defaults file (`chmod 600`) containing a `[client]` section and backup user credentials. Set `MYSQL_CNF`, `DATABASE_NAME` and run `crates/suki-backend/scripts/backup.sh /private/backups/suki.sql.gz`. Schedule it nightly before accepting real orders, encrypt backups off-host, restrict access, define retention, and alert on failure.
 6. Regularly create a separate empty database ending in `_restore`, set `RESTORE_DATABASE`, and run `crates/suki-backend/scripts/restore-test.sh /private/backups/suki.sql.gz`. The script refuses a nonempty target. Compare table counts and important order/payment totals to the source. This restore path was exercised locally against synthetic records; remote scheduling, encryption and recovery objectives remain deployment responsibilities.
 7. Schedule `crates/suki-backend/scripts/prune.sql` daily: expires sessions, old attempt counters/quotes, and chat beyond the configured completed/canceled-order retention (default 30 days). Live locations are deleted at completion/cancellation. Agree on legal retention periods and account erasure procedures for financial/order/audit records before production; do not delete financial evidence ad hoc.
