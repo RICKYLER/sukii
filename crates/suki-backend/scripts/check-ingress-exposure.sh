@@ -85,27 +85,31 @@ if [ "$check_local" = true ]; then
   echo "Checking local loopback health at $local_url..."
   curl --fail --silent --show-error --max-time 5 "$local_url" >/dev/null
 
+  echo "Checking local listening sockets on port $local_port..."
   if command -v ss >/dev/null 2>&1; then
-    echo "Checking local listening sockets on port $local_port..."
     listeners="$(ss -H -ltn "sport = :$local_port" | awk '{print $4}')"
-    if [ -z "$listeners" ]; then
-      echo "No listening TCP socket found on port $local_port" >&2
-      exit 1
-    fi
-    while IFS= read -r addr; do
-      [ -z "$addr" ] && continue
-      case "$addr" in
-        127.0.0.1:"$local_port"|"[::1]:$local_port"|"::1:$local_port") ;;
-        *)
-          echo "ERROR: Port $local_port is bound to non-loopback address '$addr'" >&2
-          exit 1
-          ;;
-      esac
-    done <<< "$listeners"
-    echo "Local port $local_port is bound strictly to loopback."
+  elif command -v lsof >/dev/null 2>&1; then
+    listeners="$(lsof -nP -iTCP:"$local_port" -sTCP:LISTEN -Fn | sed -n 's/^n//p')"
   else
-    echo "WARN: 'ss' not available; skipped socket interface check." >&2
+    echo "ERROR: 'ss' or 'lsof' is required to verify local listening socket interfaces in --local mode." >&2
+    exit 127
   fi
+
+  if [ -z "$listeners" ]; then
+    echo "No listening TCP socket found on port $local_port" >&2
+    exit 1
+  fi
+  while IFS= read -r addr; do
+    [ -z "$addr" ] && continue
+    case "$addr" in
+      127.0.0.1:"$local_port"|"[::1]:$local_port"|"::1:$local_port") ;;
+      *)
+        echo "ERROR: Port $local_port is bound to non-loopback address '$addr'" >&2
+        exit 1
+        ;;
+    esac
+  done <<< "$listeners"
+  echo "Local port $local_port is bound strictly to loopback."
 fi
 
 if [ -n "$https_url" ]; then
