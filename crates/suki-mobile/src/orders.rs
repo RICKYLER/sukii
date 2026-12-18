@@ -1,7 +1,10 @@
 use crate::{
-    Api, State,
+    Api, Page, State,
     api::{Live, delay},
     now,
+    resilience::{
+        BusyLease, PaymentFailureAction, RetryPanel, classify_payment_failure, user_error_hint,
+    },
 };
 use dioxus::{html::FileData, prelude::*};
 use futures_util::{FutureExt, StreamExt};
@@ -24,8 +27,10 @@ pub fn OrderList(messages_only: bool) -> Element {
     let api = use_context::<Api>();
     let state = use_context::<State>();
     let mut orders = use_signal(Vec::<Order>::new);
+    let mut loaded = use_signal(|| false);
     let mut error = use_signal(String::new);
     let mut loading = use_signal(|| true);
+    let refreshing = use_signal(|| false);
     let mut search = use_signal(String::new);
     let mut filter = use_signal(|| "all");
     let signed_in = state.account.read().is_some();
@@ -36,20 +41,21 @@ pub fn OrderList(messages_only: bool) -> Element {
         .is_some_and(|u| u.has_role(Role::Rider));
     let list_api = api.clone();
     let load = move |silent: bool| {
+        let target_flag = if silent { refreshing } else { loading };
+        let Some(lease) = BusyLease::try_enter(target_flag) else {
+            return;
+        };
         let api = list_api.clone();
         spawn(async move {
-            if !silent {
-                loading.set(true);
-            }
+            let _lease = lease;
             match api.get("/orders").await {
                 Ok(items) => {
                     orders.set(items);
+                    loaded.set(true);
                     error.set(String::new());
                 }
-                Err(failure) if !silent => error.set(failure.to_string()),
-                Err(_) => {}
+                Err(failure) => error.set(user_error_hint(&failure).to_owned()),
             }
-            loading.set(false);
         });
     };
     let first = load.clone();
@@ -91,6 +97,9 @@ pub fn OrderList(messages_only: bool) -> Element {
         })
         .cloned()
         .collect::<Vec<_>>();
+    let refresh_load = load.clone();
+    let retry_init_load = load.clone();
+    let retry_refresh_load = load.clone();
     rsx! {
         section { class: "orders-page",
             div { class: "page-title",
@@ -106,7 +115,7 @@ pub fn OrderList(messages_only: bool) -> Element {
                                 "Live"
                             }
                         }
-                        button { class: "quiet refresh-link", disabled: loading(), onclick: move |_| load(false), "Refresh ↻" }
+                        button { class: "quiet refresh-link", disabled: loading(), onclick: move |_| refresh_load(false), "Refresh ↻" }
                     }
                 }
             }
@@ -117,11 +126,22 @@ pub fn OrderList(messages_only: bool) -> Element {
                     p { if messages_only { "Your order conversations will appear here." } else { "Sign in to see your orders and follow their progress." } }
                     button { class: "primary", onclick: move |_| crate::navigate(state, crate::Page::Account, None), "Sign in" }
                 }
-            } else if loading() {
-                p { class: "empty", "Loading orders…" }
-            } else if !(error)().is_empty() {
-                p { class: "notice", role: "alert", "{error}" }
+            } else if loading() && !loaded() {
+                p { class: "empty", role: "status", "Loading orders…" }
+            } else if !(error)().is_empty() && !loaded() {
+                RetryPanel {
+                    message: error(),
+                    busy: loading(),
+                    onretry: move |_| retry_init_load(false),
+                }
             } else {
+                if !(error)().is_empty() {
+                    RetryPanel {
+                        message: format!("Could not refresh orders: {}", error()),
+                        busy: loading() || refreshing(),
+                        onretry: move |_| retry_refresh_load(false),
+                    }
+                }
                 if !messages_only {
                     div { class: "search-row order-search", span { class: "search-icon", aria_hidden: "true", "⌕" }
                         input { r#type: "search", aria_label: "Search orders", placeholder: "Search orders", value: "{search}", oninput: move |e| search.set(e.value()) }
@@ -165,6 +185,8 @@ pub fn OrderScreen(id: String) -> Element {
     let mut location = use_signal(|| None::<CourierLocation>);
     let mut connection = use_signal(|| "Connecting…");
     let mut problem = use_signal(String::new);
+    let mut terminal_access = use_signal(|| false);
+    let retrying = use_signal(|| false);
     let path = format!("/orders/{id}");
     let stream_path = path.clone();
     let stream_api = api.clone();
@@ -184,12 +206,20 @@ pub fn OrderScreen(id: String) -> Element {
                 match snapshot(&api, &path, detail, location, problem).await {
                     Access::Denied => {
                         messages.write().clear();
+                        terminal_access.set(true);
                         connection.set("Session unavailable");
                         return;
                     }
-                    Access::Retry | Access::Ready => {}
+                    Access::Retry | Access::Ready => {
+                        terminal_access.set(false);
+                    }
                 }
-                catch_up(&api, &path, &mut cursor, messages, problem).await;
+                if let Access::Denied = catch_up(&api, &path, &mut cursor, messages, problem).await
+                {
+                    terminal_access.set(true);
+                    connection.set("Session unavailable");
+                    return;
+                }
                 let mut tick = Box::pin(delay(10_000).fuse());
                 loop {
                     let next = events.next().fuse();
@@ -205,7 +235,13 @@ pub fn OrderScreen(id: String) -> Element {
                         Live::Connected => {
                             connection.set("Live");
                             backoff = 1000;
-                            catch_up(&api, &path, &mut cursor, messages, problem).await;
+                            if let Access::Denied =
+                                catch_up(&api, &path, &mut cursor, messages, problem).await
+                            {
+                                terminal_access.set(true);
+                                connection.set("Session unavailable");
+                                return;
+                            }
                         }
                         Live::Event(event) => {
                             if !matches!(event, OrderEvent::Resync) {
@@ -237,10 +273,17 @@ pub fn OrderScreen(id: String) -> Element {
                                         snapshot(&api, &path, detail, location, problem).await
                                     {
                                         messages.write().clear();
+                                        terminal_access.set(true);
                                         connection.set("Session unavailable");
                                         return;
                                     }
-                                    catch_up(&api, &path, &mut cursor, messages, problem).await;
+                                    if let Access::Denied =
+                                        catch_up(&api, &path, &mut cursor, messages, problem).await
+                                    {
+                                        terminal_access.set(true);
+                                        connection.set("Session unavailable");
+                                        return;
+                                    }
                                     tick = Box::pin(delay(10_000).fuse());
                                 }
                             }
@@ -290,7 +333,40 @@ pub fn OrderScreen(id: String) -> Element {
     rsx! {
         div { class: "{shell_class}",
         button { class: "quiet rider-back-btn", onclick: move |_| crate::navigate(state, (state.page)(), None), "{back_label}" }
-        if !(problem)().is_empty() { p { class: "notice", role: "alert", "{problem}" } }
+        if !(problem)().is_empty() {
+            if terminal_access() {
+                div { class: "notice retry-row", role: "alert",
+                    span { "{problem}" }
+                    button {
+                        r#type: "button",
+                        onclick: move |_| crate::navigate(state, Page::Account, None),
+                        "Account"
+                    }
+                }
+            } else {
+                RetryPanel {
+                    message: problem(),
+                    busy: retrying(),
+                    onretry: {
+                        let api = api.clone();
+                        let path = path.clone();
+                        move |_| {
+                            let Some(lease) = BusyLease::try_enter(retrying) else { return; };
+                            let (api, path) = (api.clone(), path.clone());
+                            spawn(async move {
+                                let _lease = lease;
+                                if let Access::Denied =
+                                    snapshot(&api, &path, detail, location, problem).await
+                                {
+                                    terminal_access.set(true);
+                                    connection.set("Session unavailable");
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+        }
         if let Some(data) = data {
             div { class: "order-detail-grid",
                 div { style: "display: grid; gap: 1rem;",
@@ -301,6 +377,24 @@ pub fn OrderScreen(id: String) -> Element {
                                 strong { class: "badge", "{label(&data.order.status)}" }
                             }
                             h1 { class: "rider-order-title", "{suki_shared::addresses::display_address_text(&data.order.address)}" }
+                            if data.order.status != "canceled" {
+                                div { class: "rider-mini-steps", aria_label: "Order progress",
+                                    for (idx, step_name) in ["Assigned", "Pickup", "En route", "Delivered"].iter().enumerate() {
+                                        div {
+                                            key: "{step_name}",
+                                            class: if data.order.status == "completed" || idx < rider_step_index(&data.order.status) {
+                                                "rider-mini-step is-done"
+                                            } else if idx == rider_step_index(&data.order.status) {
+                                                "rider-mini-step is-current"
+                                            } else {
+                                                "rider-mini-step"
+                                            },
+                                            span { class: "rider-mini-bar" }
+                                            small { "{step_name}" }
+                                        }
+                                    }
+                                }
+                            }
                             div { class: "rider-meta",
                                 if data.order.is_cod() && data.order.payment_status == "cod_pending" {
                                     span { class: "rider-meta-chip rider-meta-chip--cod", "Collect {peso(rider_total_due)} cash" }
@@ -312,6 +406,10 @@ pub fn OrderScreen(id: String) -> Element {
                                     span { class: "rider-meta-chip", "GCash · {label(&data.order.payment_status)}" }
                                 }
                                 span { class: "rider-meta-chip", "{data.order.distance_meters as f64 / 1000.0:.1} km" }
+                                if let Some(grams) = data.order.weight_grams {
+                                    span { class: "rider-meta-chip", "{grams as f64 / 1000.0:.1} kg" }
+                                }
+                                span { class: "rider-meta-chip", "Fee {peso(data.order.delivery_fee_centavos)}" }
                                 span { class: "rider-meta-chip rider-meta-chip--total", "Total {peso(rider_total_due)}" }
                             }
                             div { class: "rider-summary-actions",
@@ -478,8 +576,9 @@ fn OrderEvidenceUpload(order_id: String) -> Element {
     let api = use_context::<Api>();
     let mut caption = use_signal(String::new);
     let mut photo = use_signal(|| None::<FileData>);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut message = use_signal(String::new);
+    let mut is_error = use_signal(|| false);
     rsx! {
         section { class: "panel",
             p { class: "eyebrow", "ORDER SUPPORT" }
@@ -487,21 +586,24 @@ fn OrderEvidenceUpload(order_id: String) -> Element {
             p { "Attach a photo if an item is missing, damaged, or incorrect. Only authorized order participants and administrators can view this evidence." }
             form { onsubmit: move |event| {
                 event.prevent_default();
-                if busy() { return; }
                 let Some(selected) = photo() else {
+                    is_error.set(true);
                     message.set("Select a photo first.".into());
                     return;
                 };
                 let caption_text = caption().trim().to_owned();
                 if caption_text.len() > 500 {
+                    is_error.set(true);
                     message.set("Description must be no longer than 500 characters.".into());
                     return;
                 }
-                busy.set(true);
+                let Some(lease) = BusyLease::try_enter(busy) else { return; };
+                is_error.set(false);
                 message.set("Uploading evidence…".into());
                 let api = api.clone();
                 let order_id = order_id.clone();
                 spawn(async move {
+                    let _lease = lease;
                     let result = match selected.read_bytes().await {
                         Ok(bytes)
                             if !bytes.is_empty()
@@ -510,13 +612,13 @@ fn OrderEvidenceUpload(order_id: String) -> Element {
                             api.upload_order_evidence(&order_id, caption_text, bytes.to_vec()).await
                         }
                         Ok(_) => {
+                            is_error.set(true);
                             message.set("Photo must be no larger than 5 MiB.".into());
-                            busy.set(false);
                             return;
                         }
                         Err(_) => {
+                            is_error.set(true);
                             message.set("Could not read the selected photo.".into());
-                            busy.set(false);
                             return;
                         }
                     };
@@ -524,15 +626,18 @@ fn OrderEvidenceUpload(order_id: String) -> Element {
                         Ok(_) => {
                             caption.set(String::new());
                             photo.set(None);
+                            is_error.set(false);
                             message.set("Order evidence uploaded.".into());
                         }
-                        Err(error) => message.set(error.to_string()),
+                        Err(error) => {
+                            is_error.set(true);
+                            message.set(user_error_hint(&error).to_owned());
+                        }
                     }
-                    busy.set(false);
                 });
             },
                 label { "What happened? (optional)"
-                    textarea { maxlength: "500", value: "{caption}", oninput: move |event| caption.set(event.value()) }
+                    textarea { disabled: busy(), maxlength: "500", value: "{caption}", oninput: move |event| caption.set(event.value()) }
                 }
                 label { class: "file-trigger",
                     span {
@@ -542,26 +647,31 @@ fn OrderEvidenceUpload(order_id: String) -> Element {
                             "↑ Choose evidence photo (JPEG, PNG, WebP · max 5 MiB)"
                         }
                     }
-                    input { class: "sr-file-input", r#type: "file", accept: "image/jpeg,image/png,image/webp", onchange: move |event| {
+                    input { class: "sr-file-input", r#type: "file", accept: "image/jpeg,image/png,image/webp", disabled: busy(), onchange: move |event| {
+                        if busy() { return; }
                         let selected = event.files().into_iter().next();
                         if selected.as_ref().is_some_and(|file| file.size() > suki_shared::catalog::MAX_PHOTO_BYTES as u64) {
                             photo.set(None);
+                            is_error.set(true);
                             message.set("Photo exceeds 5 MiB.".into());
                         } else {
                             photo.set(selected);
+                            is_error.set(false);
                             message.set(String::new());
                         }
                     } }
                 }
                 if let Some(file) = photo() { p { "Selected: {file.name()}" } }
-                button { class: "primary", disabled: busy(), "Upload order evidence" }
-                p { role: "status", "{message}" }
+                button { class: "primary", disabled: busy(), if busy() { "Uploading…" } else { "Upload order evidence" } }
+                if !message().is_empty() {
+                    p { role: if is_error() { "alert" } else { "status" }, "{message}" }
+                }
             }
         }
     }
 }
 
-enum Access {
+pub(crate) enum Access {
     Ready,
     Retry,
     Denied,
@@ -648,7 +758,10 @@ pub(crate) async fn run_order_chat_stream(
         connection.set("Connecting…");
         let _ = api.ensure_fresh_session().await;
         let mut events = api.events(&id);
-        catch_up(&api, &path, &mut cursor, messages, problem).await;
+        if let Access::Denied = catch_up(&api, &path, &mut cursor, messages, problem).await {
+            connection.set("Session unavailable");
+            return;
+        }
         let mut tick = Box::pin(delay(10_000).fuse());
         loop {
             let next = events.next().fuse();
@@ -664,7 +777,12 @@ pub(crate) async fn run_order_chat_stream(
                 Live::Connected => {
                     connection.set("Live");
                     backoff = 1000;
-                    catch_up(&api, &path, &mut cursor, messages, problem).await;
+                    if let Access::Denied =
+                        catch_up(&api, &path, &mut cursor, messages, problem).await
+                    {
+                        connection.set("Session unavailable");
+                        return;
+                    }
                 }
                 Live::Event(OrderEvent::Message { message }) => {
                     connection.set("Live");
@@ -674,7 +792,12 @@ pub(crate) async fn run_order_chat_stream(
                     }
                 }
                 Live::Event(OrderEvent::Resync | OrderEvent::Status { .. }) => {
-                    catch_up(&api, &path, &mut cursor, messages, problem).await;
+                    if let Access::Denied =
+                        catch_up(&api, &path, &mut cursor, messages, problem).await
+                    {
+                        connection.set("Session unavailable");
+                        return;
+                    }
                     tick = Box::pin(delay(10_000).fuse());
                 }
                 Live::Event(OrderEvent::Location(_)) => {}
@@ -692,7 +815,7 @@ pub(crate) async fn catch_up(
     cursor: &mut i64,
     mut messages: Signal<Vec<ChatMessage>>,
     mut problem: Signal<String>,
-) {
+) -> Access {
     loop {
         match api
             .get::<Vec<ChatMessage>>(&format!("{path}/messages?after={cursor}"))
@@ -703,19 +826,20 @@ pub(crate) async fn catch_up(
                 for msg in page {
                     if let Err(err) = push_chat_message(messages, Some(cursor), msg) {
                         problem.set(err.into());
-                        return;
+                        return Access::Retry;
                     }
                 }
                 if count < 200 {
-                    break;
+                    return Access::Ready;
                 }
             }
             Err(failure) => {
-                if matches!(failure.status, Some(401 | 403 | 404)) {
-                    messages.write().clear();
-                }
                 problem.set(failure.to_string());
-                break;
+                if failure.is_terminal_access() {
+                    messages.write().clear();
+                    return Access::Denied;
+                }
+                return Access::Retry;
             }
         }
     }
@@ -726,7 +850,7 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>, status: Str
     let api = use_context::<Api>();
     let state = use_context::<State>();
     let mut text = use_signal(String::new);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     let is_rider = state
         .account
@@ -775,6 +899,7 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>, status: Str
                             key: "{preset}",
                             r#type: "button",
                             class: "rider-chip-btn",
+                            disabled: busy(),
                             onclick: move |_| text.set(preset.to_string()),
                             "{preset}"
                         }
@@ -783,13 +908,14 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>, status: Str
             }
             form { onsubmit: move |event| {
                 event.prevent_default();
-                if busy() || text().trim().is_empty() { return; }
-                busy.set(true);
+                if text().trim().is_empty() { return; }
+                let Some(lease) = BusyLease::try_enter(busy) else { return; };
                 error.set(String::new());
                 let body = MessageInput { content: text() };
                 let api = api.clone();
                 let endpoint = format!("{path}/messages");
                 spawn(async move {
+                    let _lease = lease;
                     match api.send::<OrderEvent, _>(Method::POST, &endpoint, &body).await {
                         Ok(OrderEvent::Message { message }) => {
                             text.set(String::new());
@@ -798,13 +924,12 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>, status: Str
                             }
                         }
                         Ok(_) => text.set(String::new()),
-                        Err(failure) => error.set(failure.to_string()),
+                        Err(failure) => error.set(user_error_hint(&failure).to_owned()),
                     }
-                    busy.set(false);
                 });
             },
                 label { "Message" textarea { disabled: busy(), maxlength: "2000", value: "{text}", oninput: move |e| text.set(e.value()) } }
-                button { class: "primary", disabled: busy() || text().trim().is_empty(), "Send message" }
+                button { class: "primary", disabled: busy() || text().trim().is_empty(), if busy() { "Sending…" } else { "Send message" } }
             }
             if !(error)().is_empty() { p { role: "alert", "{error}" } }
         }
@@ -863,7 +988,9 @@ fn Payment(data: OrderDetail, path: String, mut detail: Signal<Option<OrderDetai
     let api = use_context::<Api>();
     let state = use_context::<State>();
     let mut reference = use_signal(String::new);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
+    let mut sync_pending = use_signal(|| false);
+    let mut status_note = use_signal(String::new);
     let mut error = use_signal(String::new);
     let paid: i64 = data
         .payments
@@ -905,7 +1032,38 @@ fn Payment(data: OrderDetail, path: String, mut detail: Signal<Option<OrderDetai
             if data.order.is_cod() && data.order.payment_status == "cod_pending" {
                 p { "Pay the assigned rider {peso(data.order.final_goods_centavos.unwrap_or(data.order.goods_subtotal_centavos) + data.order.delivery_fee_centavos)} at handoff." }
             }
-            if can_pay {
+            if !status_note().is_empty() {
+                p { class: "notice", role: "status", "{status_note}" }
+            }
+            if sync_pending() {
+                RetryPanel {
+                    message: "Payment reference submitted; refresh to verify the latest order status.",
+                    action_label: "Refresh status",
+                    busy: busy(),
+                    onretry: {
+                        let api = api.clone();
+                        let path = path.clone();
+                        move |_| {
+                            let Some(lease) = BusyLease::try_enter(busy) else { return; };
+                            let (api, path) = (api.clone(), path.clone());
+                            error.set(String::new());
+                            spawn(async move {
+                                let _lease = lease;
+                                match api.get::<OrderDetail>(&path).await {
+                                    Ok(data) => {
+                                        detail.set(Some(data));
+                                        reference.set(String::new());
+                                        sync_pending.set(false);
+                                        status_note.set("Payment status updated.".into());
+                                    }
+                                    Err(failure) => error.set(user_error_hint(&failure).to_owned()),
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            if can_pay && !sync_pending() {
                 if let Some(number) = &data.order.gcash_number {
                     p { "Transfer to this vendor's GCash number: " strong { "{number}" } }
                 } else if let Some(qr) = qr {
@@ -915,28 +1073,43 @@ fn Payment(data: OrderDetail, path: String, mut detail: Signal<Option<OrderDetai
                 form {
                     onsubmit: move |event| {
                         event.prevent_default();
-                        if busy() { return; }
-                        busy.set(true);
+                        let Some(lease) = BusyLease::try_enter(busy) else { return; };
                         error.set(String::new());
+                        status_note.set(String::new());
                         let api = api.clone();
                         let path = path.clone();
                         let evidence = Evidence { reference: reference(), amount_centavos: due };
                         spawn(async move {
+                            let _lease = lease;
                             match api.send::<EvidenceResult, _>(Method::POST, &format!("{path}/payments"), &evidence).await {
-                                Ok(_) => {
-                                    reference.set(String::new());
-                                    match api.get(&path).await {
-                                        Ok(data) => detail.set(Some(data)),
-                                        Err(failure) => error.set(failure.to_string()),
+                                Ok(_) => match api.get::<OrderDetail>(&path).await {
+                                    Ok(data) => {
+                                        reference.set(String::new());
+                                        detail.set(Some(data));
+                                        status_note.set("Payment reference submitted for verification.".into());
                                     }
+                                    Err(failure) => {
+                                        sync_pending.set(true);
+                                        error.set(user_error_hint(&failure).to_owned());
+                                    }
+                                },
+                                Err(failure) => {
+                                    if classify_payment_failure(&failure) == PaymentFailureAction::RefreshOrderAndKeepReference
+                                        && let Ok(updated) = api.get::<OrderDetail>(&path).await
+                                        && updated.payments.iter().any(|p| p.status == "under_verification")
+                                    {
+                                        reference.set(String::new());
+                                        detail.set(Some(updated));
+                                        status_note.set("Your GCash reference is already recorded and under verification.".into());
+                                        return;
+                                    }
+                                    error.set(user_error_hint(&failure).to_owned());
                                 }
-                                Err(failure) => error.set(failure.to_string()),
                             }
-                            busy.set(false);
                         });
                     },
                     label { "GCash reference" input { required: true, disabled: busy(), minlength: "6", maxlength: "100", value: "{reference}", oninput: move |e| reference.set(e.value()) } }
-                    button { class: "primary", disabled: busy(), "Submit GCash reference" }
+                    button { class: "primary", disabled: busy(), if busy() { "Submitting…" } else { "Submit GCash reference" } }
                 }
             }
             if !(error)().is_empty() { p { role: "alert", "{error}" } }
@@ -948,7 +1121,7 @@ fn Payment(data: OrderDetail, path: String, mut detail: Signal<Option<OrderDetai
 fn CancelOrder(path: String, mut detail: Signal<Option<OrderDetail>>) -> Element {
     let api = use_context::<Api>();
     let mut confirm = use_signal(|| false);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     rsx! {
         section { class: "panel",
@@ -956,23 +1129,30 @@ fn CancelOrder(path: String, mut detail: Signal<Option<OrderDetail>>) -> Element
                 p { "Cancel this order? If a payment was verified, the operator will record a refund." }
                 div { class: "actions",
                     button { disabled: busy(), onclick: move |_| {
-                        if busy() { return; }
-                        busy.set(true);
+                        let Some(lease) = BusyLease::try_enter(busy) else { return; };
+                        error.set(String::new());
                         let api = api.clone();
                         let path = path.clone();
                         spawn(async move {
-                            let result = async {
-                                api.send::<Acknowledged, _>(
-                                    Method::PATCH, &format!("{path}/status"), &Status { status: "canceled".into() },
-                                ).await?;
-                                let updated = api.get(&path).await?;
-                                detail.set(Some(updated));
-                                Ok::<_, crate::api::Failure>(())
-                            }.await;
-                            if let Err(failure) = result { error.set(failure.to_string()); }
-                            busy.set(false);
+                            let _lease = lease;
+                            match api.send::<Acknowledged, _>(
+                                Method::PATCH, &format!("{path}/status"), &Status { status: "canceled".into() },
+                            ).await {
+                                Ok(_) => match api.get::<OrderDetail>(&path).await {
+                                    Ok(updated) => detail.set(Some(updated)),
+                                    Err(failure) => error.set(format!("Order canceled, but refresh failed: {}", user_error_hint(&failure))),
+                                },
+                                Err(failure) => {
+                                    if failure.is_ambiguous_submission()
+                                        && let Ok(updated) = api.get::<OrderDetail>(&path).await
+                                    {
+                                        detail.set(Some(updated));
+                                    }
+                                    error.set(user_error_hint(&failure).to_owned());
+                                }
+                            }
                         });
-                    }, "Confirm cancellation" }
+                    }, if busy() { "Canceling…" } else { "Confirm cancellation" } }
                     button { disabled: busy(), onclick: move |_| confirm.set(false), "Keep order" }
                 }
             } else {
@@ -992,33 +1172,43 @@ fn Approval(
     description: String,
 ) -> Element {
     let api = use_context::<Api>();
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     let mut decide = move |approved| {
-        if busy() {
+        let Some(lease) = BusyLease::try_enter(busy) else {
             return;
-        }
-        busy.set(true);
+        };
+        error.set(String::new());
         let (api, path, endpoint) = (api.clone(), path.clone(), endpoint.clone());
         spawn(async move {
+            let _lease = lease;
             match api
                 .send::<Acknowledged, _>(Method::POST, &endpoint, &Decision { approved })
                 .await
             {
                 Ok(_) => match api.get(&path).await {
                     Ok(data) => detail.set(Some(data)),
-                    Err(failure) => error.set(failure.to_string()),
+                    Err(failure) => error.set(format!(
+                        "Decision saved, but refresh failed: {}",
+                        user_error_hint(&failure)
+                    )),
                 },
-                Err(failure) => error.set(failure.to_string()),
+                Err(failure) => {
+                    if failure.is_ambiguous_submission()
+                        && let Ok(data) = api.get(&path).await
+                    {
+                        detail.set(Some(data));
+                    }
+                    error.set(user_error_hint(&failure).to_owned());
+                }
             }
-            busy.set(false);
         });
     };
     let mut decline = decide.clone();
     rsx! {
         section { class: "panel", h2 { "{title}" } p { "{description}" }
             div { class: "actions",
-                button { class: "primary", disabled: busy(), onclick: move |_| decide(true), "Approve" }
+                button { class: "primary", disabled: busy(), onclick: move |_| decide(true), if busy() { "Saving…" } else { "Approve" } }
                 button { disabled: busy(), onclick: move |_| decline(false), "Decline" }
             }
             if !(error)().is_empty() { p { role: "alert", "{error}" } }
@@ -1032,7 +1222,7 @@ fn CourierReport(path: String) -> Element {
     let mut lat = use_signal(String::new);
     let mut lng = use_signal(String::new);
     let mut status = use_signal(String::new);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut sharing = use_signal(|| false);
     let location_api = api.clone();
     let order_id = path.trim_start_matches("/orders/").to_owned();
@@ -1051,7 +1241,9 @@ fn CourierReport(path: String) -> Element {
                     return;
                 }
             };
-            let sender = api.location_sender(&order_id);
+            let mut sender = api.location_sender(&order_id);
+            let mut reconnects = 0_u8;
+            const BACKOFF_MS: [u32; 3] = [2_000, 4_000, 8_000];
             loop {
                 match source.position().await {
                     Ok(position) => {
@@ -1066,10 +1258,20 @@ fn CourierReport(path: String) -> Element {
                             }
                         };
                         if sender.unbounded_send(body).is_err() {
-                            status.set("Tracking disconnected. Please share again.".into());
+                            if let Some(&wait_ms) = BACKOFF_MS.get(reconnects as usize) {
+                                reconnects += 1;
+                                status.set(format!(
+                                    "Tracking interrupted—reconnecting ({reconnects}/3)…"
+                                ));
+                                delay(wait_ms).await;
+                                sender = api.location_sender(&order_id);
+                                continue;
+                            }
+                            status.set("Tracking disconnected. Tap to resume.".into());
                             sharing.set(false);
                             break;
                         }
+                        reconnects = 0;
                         status.set("Sharing rider location.".into());
                     }
                     Err(error) => status.set(error),
@@ -1097,7 +1299,7 @@ fn CourierReport(path: String) -> Element {
                 summary { "Manual coordinates fallback" }
                 form { onsubmit: move |event| {
                     event.prevent_default();
-                    if busy() || sharing() { return; }
+                    if sharing() { return; }
                     let (Ok(lat), Ok(lng)) = (lat().parse::<f64>(), lng().parse::<f64>()) else {
                         status.set("Enter valid coordinates.".into());
                         return;
@@ -1106,20 +1308,20 @@ fn CourierReport(path: String) -> Element {
                         status.set("Enter valid coordinates.".into());
                         return;
                     }
+                    let Some(lease) = BusyLease::try_enter(busy) else { return; };
                     let api = api.clone();
                     let endpoint = format!("{path}/location");
-                    busy.set(true);
                     spawn(async move {
+                        let _lease = lease;
                         let response = api.send::<PositionResult, _>(Method::PUT, &endpoint, &Position { lat, lng, ..Default::default() }).await;
-                        status.set(response.map_or_else(|failure| failure.to_string(), |_| "Location reported.".into()));
-                        busy.set(false);
+                        status.set(response.map_or_else(|failure| user_error_hint(&failure).to_owned(), |_| "Location reported.".into()));
                     });
                 },
                     div { class: "field-pair",
-                        label { "Latitude" input { required: true, inputmode: "decimal", value: "{lat}", oninput: move |e| lat.set(e.value()) } }
-                        label { "Longitude" input { required: true, inputmode: "decimal", value: "{lng}", oninput: move |e| lng.set(e.value()) } }
+                        label { "Latitude" input { required: true, disabled: busy() || sharing(), inputmode: "decimal", value: "{lat}", oninput: move |e| lat.set(e.value()) } }
+                        label { "Longitude" input { required: true, disabled: busy() || sharing(), inputmode: "decimal", value: "{lng}", oninput: move |e| lng.set(e.value()) } }
                     }
-                    button { disabled: busy() || sharing(), "Send coordinates" }
+                    button { disabled: busy() || sharing(), if busy() { "Sending…" } else { "Send coordinates" } }
                 }
             }
         }
@@ -1132,6 +1334,16 @@ fn short(id: &str) -> String {
 
 fn label(status: &str) -> String {
     status.replace('_', " ")
+}
+
+fn rider_step_index(status: &str) -> usize {
+    match status {
+        "paid" | "confirmed" => 0,
+        "shopping" | "price_adjustment" | "ready_for_delivery" => 1,
+        "out_for_delivery" => 2,
+        "delivered" | "completed" => 3,
+        _ => 0,
+    }
 }
 
 fn quantity(milli: i64) -> String {

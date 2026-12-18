@@ -195,6 +195,22 @@ section{margin:0 0 1.1rem}
   box-shadow:var(--shadow-sm);
 }
 .notice.global button.quiet{min-height:30px;padding:.15rem .5rem;font-size:1rem;color:#6c4c14}
+.retry-row,.connection-banner{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:.75rem;
+  flex-wrap:wrap;
+}
+.connection-banner{
+  background:#fdf0ed;
+  border:1px solid #f0c9c0;
+  color:#9c2820;
+  border-radius:.95rem;
+  padding:.65rem .95rem;
+  margin:0 0 .9rem;
+  font-size:.86rem;
+}
 [role=alert]{color:#9c2820;font-weight:550}
 "#,
     // Form primitives, cards, buttons, styled file inputs, and layout grids
@@ -754,7 +770,15 @@ summary{cursor:pointer;font-weight:700}
 .rider-op-banner{display:grid}
 .rider-op-banner button{width:100%;border-radius:999px;min-height:48px}
 .rider-op-list{display:grid;gap:.8rem}
+.rider-reconcile-head{display:grid;gap:.4rem}
+.rider-reconcile-head strong{font-size:.92rem;color:#1f3038}
+.rider-progress{height:8px;border-radius:999px;background:#e5eaed;overflow:hidden}
+.rider-progress__bar{display:block;height:100%;border-radius:999px;background:#0d7480;transition:width .2s ease}
+.rider-reconcile-hint{margin:0;font-size:.82rem}
 .rider-purchase-card{display:grid;gap:.65rem;padding:.95rem;border-radius:12px;background:#f7f9fa;border:1px solid var(--border)}
+.rider-purchase-card.is-recorded{background:#f0fdf4;border-color:#a7f3d0}
+.rider-purchase-card.is-pending{background:#fffbeb;border-color:#fde68a}
+.rider-purchase-card.is-unavailable{background:#fef2f2;border-color:#fecaca}
 .rider-purchase-card button{border-radius:999px}
 .rider-quick-row,.rider-chat-chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.2rem}
 .rider-chat-chips{margin-bottom:.6rem}

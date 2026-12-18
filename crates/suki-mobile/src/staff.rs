@@ -1,4 +1,7 @@
-use crate::{Api, State};
+use crate::{
+    Api, State,
+    resilience::{BusyLease, RetryPanel, user_error_hint},
+};
 use dioxus::prelude::*;
 use reqwest::Method;
 use serde::Serialize;
@@ -70,7 +73,12 @@ fn ApprovalQueue() -> Element {
                         }
                     }
                 },
-                Some(Err(e)) => rsx! { p { role: "alert", "{e}" } },
+                Some(Err(e)) => rsx! {
+                    RetryPanel {
+                        message: user_error_hint(e).to_owned(),
+                        onretry: move |_| queue.restart(),
+                    }
+                },
                 None => rsx! { p { role: "status", "Loading applications…" } },
             }
         }
@@ -83,15 +91,14 @@ fn ApplicantCard(
     ondecision: EventHandler<(String, String)>,
 ) -> Element {
     let api = use_context::<Api>();
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     let id = applicant.id.clone();
     let name = applicant.name.clone();
     let mut decide = move |approve: bool| {
-        if busy() {
+        let Some(lease) = BusyLease::try_enter(busy) else {
             return;
-        }
-        busy.set(true);
+        };
         error.set(String::new());
         let (action, past) = if approve {
             ("approve", "approved")
@@ -100,16 +107,16 @@ fn ApplicantCard(
         };
         let (api, id, name) = (api.clone(), id.clone(), name.clone());
         spawn(async move {
+            let _lease = lease;
             let result = api
                 .send::<Acknowledged, _>(Method::POST, &format!("/admin/users/{id}/{action}"), &())
                 .await;
-            busy.set(false);
             match result {
                 Ok(_) => ondecision.call((id, format!("{name}’s account was {past}."))),
                 Err(e) if e.status == Some(409) => {
                     ondecision.call((id, format!("{name}’s application is no longer pending.")))
                 }
-                Err(e) => error.set(e.to_string()),
+                Err(e) => error.set(user_error_hint(&e).to_owned()),
             }
         });
     };
@@ -171,8 +178,13 @@ fn AdminOperations() -> Element {
                         ManageUser { key: "{account.id}-{account.role}-{account.status}", account: account.clone(), onsaved: move |_| accounts.restart() }
                     }
                 },
-                Some(Err(error)) => rsx! { p { role: "alert", "{error}" } },
-                None => rsx! { p { "Loading accounts…" } },
+                Some(Err(error)) => rsx! {
+                    RetryPanel {
+                        message: user_error_hint(error).to_owned(),
+                        onretry: move |_| accounts.restart(),
+                    }
+                },
+                None => rsx! { p { role: "status", "Loading accounts…" } },
             }
         }
         match &*dashboard.read() {
@@ -194,8 +206,13 @@ fn AdminOperations() -> Element {
                     }
                 }
             },
-            Some(Err(error)) => rsx! { p { role: "alert", "{error}" } },
-            None => rsx! { p { "Loading dashboard…" } },
+            Some(Err(error)) => rsx! {
+                RetryPanel {
+                    message: user_error_hint(error).to_owned(),
+                    onretry: move |_| dashboard.restart(),
+                }
+            },
+            None => rsx! { p { role: "status", "Loading dashboard…" } },
         }
     }
 }
@@ -276,43 +293,55 @@ fn ManageUser(account: Account, onsaved: EventHandler<()>) -> Element {
     let mut status = use_signal(|| account.status.clone());
     let id = account.id.clone();
     let api = use_context::<Api>();
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut message = use_signal(String::new);
+    let mut is_error = use_signal(|| false);
     let self_user = state.account.read().as_ref().is_some_and(|u| u.id == id);
     let rejected = account.status == suki_shared::auth::AccountStatus::Rejected.as_str();
     rsx! {
         form { class: "order-link", onsubmit: move |e| {
             e.prevent_default();
-            if self_user || busy() { return; }
+            if self_user { return; }
+            let Some(lease) = BusyLease::try_enter(busy) else { return; };
             let path = format!("/admin/users/{id}");
             let body = UserUpdate { role: role(), status: status() };
             let api = api.clone();
-            busy.set(true);
+            is_error.set(false);
+            message.set(String::new());
             spawn(async move {
+                let _lease = lease;
                 match api.send::<Acknowledged, _>(Method::PATCH, &path, &body).await {
-                    Ok(_) => { message.set("Account updated.".into()); onsaved.call(()); }
-                    Err(e) => message.set(e.to_string()),
+                    Ok(_) => {
+                        is_error.set(false);
+                        message.set("Account updated.".into());
+                        onsaved.call(());
+                    }
+                    Err(e) => {
+                        is_error.set(true);
+                        message.set(user_error_hint(&e).to_owned());
+                    }
                 }
-                busy.set(false);
             });
         },
             strong { "{account.name} · {account.email}" }
             if rejected {
                 p { "Application rejected" }
             } else if !self_user {
-                label { "Role" select { value: "{role}", onchange: move |e| role.set(e.value()),
+                label { "Role" select { disabled: busy(), value: "{role}", onchange: move |e| role.set(e.value()),
                     option { value: "customer", "Customer" }
                     option { value: "vendor", "Vendor" }
                     option { value: "courier", "Rider" }
                     option { value: "admin", "Admin" }
                 } }
-                label { "Status" select { value: "{status}", onchange: move |e| status.set(e.value()),
+                label { "Status" select { disabled: busy(), value: "{status}", onchange: move |e| status.set(e.value()),
                     for value in ["pending", "active", "suspended", "deactivated"] {
                         option { value: "{value}", "{value}" }
                     }
                 } }
-                button { disabled: busy(), "Save account" }
-                p { role: "status", "{message}" }
+                button { disabled: busy(), if busy() { "Saving…" } else { "Save account" } }
+                if !message().is_empty() {
+                    p { role: if is_error() { "alert" } else { "status" }, "{message}" }
+                }
             }
         }
     }
@@ -337,18 +366,20 @@ fn StaffPayments(order_id: String, onsaved: EventHandler<()>) -> Element {
                     p { "No payments are waiting for verification." }
                 }
             },
-            Some(Err(_)) => rsx! {
-                p { role: "alert", "Unable to load payment verification details." }
-                button { onclick: move |_| payments.restart(), "Retry" }
+            Some(Err(err)) => rsx! {
+                RetryPanel {
+                    message: format!("Unable to load payment verification details: {}", user_error_hint(err)),
+                    onretry: move |_| payments.restart(),
+                }
             },
-            None => rsx! { p { "Loading payment verification details…" } }
+            None => rsx! { p { role: "status", "Loading payment verification details…" } }
         }
     }
 }
 #[component]
 fn VerifyPayment(payment: Payment, onsaved: EventHandler<()>) -> Element {
     let api = use_context::<Api>();
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut received = use_signal(String::new);
     let mut error = use_signal(String::new);
     let order = payment.order_id.clone();
@@ -364,7 +395,7 @@ fn VerifyPayment(payment: Payment, onsaved: EventHandler<()>) -> Element {
         _ => "Reference fingerprint unavailable.".into(),
     };
     let mut submit = move |approved: bool| {
-        if busy() || !reference_valid {
+        if !reference_valid {
             return;
         }
         let expected = if approved {
@@ -376,10 +407,14 @@ fn VerifyPayment(payment: Payment, onsaved: EventHandler<()>) -> Element {
             error.set("Enter the actual amount received in centavos.".into());
             return;
         };
+        let Some(lease) = BusyLease::try_enter(busy) else {
+            return;
+        };
+        error.set(String::new());
         let endpoint = format!("/payments/{}/verify", payment.id);
         let api = api.clone();
-        busy.set(true);
         spawn(async move {
+            let _lease = lease;
             match api
                 .send::<StatusResult, _>(
                     Method::POST,
@@ -395,9 +430,13 @@ fn VerifyPayment(payment: Payment, onsaved: EventHandler<()>) -> Element {
                     error.set(String::new());
                     onsaved.call(());
                 }
-                Err(e) => error.set(e.to_string()),
-            };
-            busy.set(false);
+                Err(e) => {
+                    if e.is_ambiguous_submission() {
+                        onsaved.call(());
+                    }
+                    error.set(user_error_hint(&e).to_owned());
+                }
+            }
         });
     };
     let mut reject = submit.clone();
@@ -405,9 +444,9 @@ fn VerifyPayment(payment: Payment, onsaved: EventHandler<()>) -> Element {
         article { class: "order-link",
             OrderLink { id: order, caption: format!("{reference} · {}", peso(amount)) }
             p { "{reference_display}" }
-            label { "Amount received (centavos)" input { r#type: "number", min: "0", value: "{received}", oninput: move |e| received.set(e.value()) } }
+            label { "Amount received (centavos)" input { r#type: "number", min: "0", disabled: busy() || !reference_valid, value: "{received}", oninput: move |e| received.set(e.value()) } }
             div { class: "actions",
-                button { disabled: busy() || !reference_valid, onclick: move |_| submit(true), "Verify payment" }
+                button { disabled: busy() || !reference_valid, onclick: move |_| submit(true), if busy() { "Verifying…" } else { "Verify payment" } }
                 button { disabled: busy() || !reference_valid, onclick: move |_| reject(false), "Reject unpaid reference" }
             }
             if !error().is_empty() { p { role: "alert", "{error}" } }
@@ -424,7 +463,8 @@ pub fn StaffOrder(
     let api = use_context::<Api>();
     let path = format!("/orders/{}", data.order.id);
     let mut message = use_signal(String::new);
-    let mut busy = use_signal(|| false);
+    let mut error = use_signal(String::new);
+    let busy = use_signal(|| false);
     let mut reference = use_signal(String::new);
     let cash_due_centavos = data
         .order
@@ -439,40 +479,55 @@ pub fn StaffOrder(
     let refresh_api = api.clone();
     let refresh_path = path.clone();
     let refresh = move |_| {
+        let Some(lease) = BusyLease::try_enter(busy) else {
+            return;
+        };
         let api = refresh_api.clone();
         let path = refresh_path.clone();
+        error.set(String::new());
         spawn(async move {
+            let _lease = lease;
             match api.get(&path).await {
                 Ok(updated) => detail.set(Some(updated)),
-                Err(error) => message.set(error.to_string()),
+                Err(err) => error.set(user_error_hint(&err).to_owned()),
             }
         });
     };
     let mutate_api = api.clone();
     let mutate_path = path.clone();
     let mutate = move |(method, endpoint, body): (Method, String, serde_json::Value)| {
-        if busy() {
+        let Some(lease) = BusyLease::try_enter(busy) else {
             return;
-        }
+        };
         let api = mutate_api.clone();
         let root = mutate_path.clone();
-        busy.set(true);
+        message.set(String::new());
+        error.set(String::new());
         spawn(async move {
-            let result = match api
+            let _lease = lease;
+            match api
                 .send::<serde_json::Value, _>(method, &endpoint, &body)
                 .await
             {
-                Ok(_) => api.get(&root).await,
-                Err(error) => Err(error),
-            };
-            match result {
-                Ok(updated) => {
-                    detail.set(Some(updated));
-                    message.set("Order updated.".into());
+                Ok(_) => match api.get(&root).await {
+                    Ok(updated) => {
+                        detail.set(Some(updated));
+                        message.set("Order updated.".into());
+                    }
+                    Err(err) => error.set(format!(
+                        "Change saved, but order refresh failed: {}",
+                        user_error_hint(&err)
+                    )),
+                },
+                Err(err) => {
+                    if err.is_ambiguous_submission()
+                        && let Ok(updated) = api.get(&root).await
+                    {
+                        detail.set(Some(updated));
+                    }
+                    error.set(user_error_hint(&err).to_owned());
                 }
-                Err(error) => message.set(error.to_string()),
             }
-            busy.set(false);
         });
     };
     let next = match data.order.status.as_str() {
@@ -496,7 +551,6 @@ pub fn StaffOrder(
     let assignment_path = format!("{path}/assign");
     let collect_path = format!("{path}/cash-collection");
     let settle_path = format!("{path}/vendor-settlement");
-    let reconcile_refresh = refresh.clone();
     let reconcile_path = format!("{path}/reconcile");
     let parsed_cash = parse_peso_to_centavos(&received());
     rsx! {
@@ -509,10 +563,10 @@ pub fn StaffOrder(
             }
             if admin && !matches!(data.order.status.as_str(), "out_for_delivery" | "delivered" | "completed" | "canceled") {
                 div { class: "rider-op-card",
-                    label { "Rider account ID" input { value: "{rider_id}", oninput: move |e| rider_id.set(e.value()) } }
+                    label { "Rider account ID" input { disabled: busy(), value: "{rider_id}", oninput: move |e| rider_id.set(e.value()) } }
                     button { class: "primary", disabled: busy() || rider_id().trim().is_empty(), onclick: move |_| assign((
                         Method::PUT, assignment_path.clone(), body(&Assignment { courier_id: rider_id().trim().into() })
-                    )), "Assign rider" }
+                    )), if busy() { "Saving…" } else { "Assign rider" } }
                     RiderDirectory {}
                 }
             }
@@ -533,24 +587,61 @@ pub fn StaffOrder(
                     }
                 }
                 if data.order.status == "shopping" {
-                    div { class: "rider-op-list",
-                        for item in &data.items {
-                            PurchaseRow { key: "{item.id}", item: item.clone(), path: path.clone(), onsaved: refresh.clone() }
-                        }
-                        button { class: "primary", disabled: busy() || data.items.iter().any(|i| i.actual_cost_centavos.is_none()), onclick: move |_| {
-                            if busy() { return; }
-                            let api = api.clone();
-                            let path = reconcile_path.clone();
-                            let refresh = reconcile_refresh.clone();
-                            busy.set(true);
-                            spawn(async move {
-                                match api.send::<Reconciliation, _>(Method::POST, &path, &()).await {
-                                    Ok(_) => refresh(()),
-                                    Err(e) => message.set(e.to_string()),
+                    {
+                        let recorded_count = data
+                            .items
+                            .iter()
+                            .filter(|i| i.actual_cost_centavos.is_some())
+                            .count();
+                        let total_items = data.items.len();
+                        let pct = (recorded_count * 100)
+                            .checked_div(total_items)
+                            .unwrap_or(100);
+                        let remaining = total_items.saturating_sub(recorded_count);
+                        rsx! {
+                            div { class: "rider-op-list",
+                                div { class: "rider-reconcile-head",
+                                    strong { "Market pickup checklist ({recorded_count}/{total_items} saved)" }
+                                    div { class: "rider-progress", aria_hidden: "true",
+                                        span { class: "rider-progress__bar", style: "width: {pct}%" }
+                                    }
                                 }
-                                busy.set(false);
-                            });
-                        }, "Reconcile purchases" }
+                                for item in &data.items {
+                                    PurchaseRow { key: "{item.id}", item: item.clone(), path: path.clone(), onsaved: refresh.clone() }
+                                }
+                                if remaining > 0 {
+                                    p { class: "muted rider-reconcile-hint", "Save {remaining} more item(s) above to unlock Reconcile purchases." }
+                                }
+                                button { class: "primary", disabled: busy() || remaining > 0, onclick: move |_| {
+                                    let Some(lease) = BusyLease::try_enter(busy) else { return; };
+                                    let api = api.clone();
+                                    let endpoint = reconcile_path.clone();
+                                    let root_path = path.clone();
+                                    message.set(String::new());
+                                    error.set(String::new());
+                                    spawn(async move {
+                                        let _lease = lease;
+                                        match api.send::<Reconciliation, _>(Method::POST, &endpoint, &()).await {
+                                            Ok(_) => match api.get::<OrderDetail>(&root_path).await {
+                                                Ok(updated) => {
+                                                    detail.set(Some(updated));
+                                                    message.set("Purchases reconciled.".into());
+                                                }
+                                                Err(e) => error.set(format!("Reconciled, but refresh failed: {}", user_error_hint(&e))),
+                                            },
+                                            Err(e) => {
+                                                if e.is_ambiguous_submission()
+                                                    && let Ok(updated) = api.get::<OrderDetail>(&root_path).await
+                                                {
+                                                    detail.set(Some(updated));
+                                                }
+                                                error.set(user_error_hint(&e).to_owned());
+                                            }
+                                        }
+                                    });
+                                }, if busy() { "Reconciling…" } else { "Reconcile purchases" } }
+                            }
+                        }
                     }
                 }
             }
@@ -561,6 +652,7 @@ pub fn StaffOrder(
                         input {
                             r#type: "text",
                             inputmode: "decimal",
+                            disabled: busy(),
                             value: "{received}",
                             oninput: move |e| received.set(e.value()),
                         }
@@ -569,6 +661,7 @@ pub fn StaffOrder(
                         button {
                             r#type: "button",
                             class: "rider-chip-btn",
+                            disabled: busy(),
                             onclick: {
                                 let exact = cash_due_pesos.clone();
                                 move |_| received.set(exact.clone())
@@ -599,15 +692,23 @@ pub fn StaffOrder(
                     } else {
                         "Confirm the vendor received the direct transfer. Do not send a second payment."
                     } }
-                    label { "Vendor settlement reference" input { value: "{reference}", oninput: move |e| reference.set(e.value()) } }
+                    label { "Vendor settlement reference" input { disabled: busy(), value: "{reference}", oninput: move |e| reference.set(e.value()) } }
                     button { class: "primary", disabled: busy() || reference().trim().len() < 6, onclick: move |_| settle((
                         Method::POST, settle_path.clone(), body(&RefundReference { reference: reference() })
-                    )), "Record vendor settlement" }
+                    )), if busy() { "Saving…" } else { "Record vendor settlement" } }
                 }
             }
             if admin && matches!(data.order.status.as_str(), "ready_for_delivery" | "out_for_delivery" | "delivered" | "completed" | "canceled") {
                 for (id, amount, status) in data.refunds.iter().filter(|r| r.2 == "pending") {
                     RefundRow { key: "{id}", id: id.clone(), amount: *amount, status: status.clone(), onsaved: refresh.clone() }
+                }
+            }
+            if !error().is_empty() {
+                RetryPanel {
+                    message: error(),
+                    action_label: "Refresh order",
+                    busy: busy(),
+                    onretry: refresh.clone(),
                 }
             }
             if !message().is_empty() {
@@ -620,16 +721,25 @@ pub fn StaffOrder(
 #[component]
 fn RiderDirectory() -> Element {
     let api = use_context::<Api>();
-    let accounts = use_resource(move || {
+    let mut accounts = use_resource(move || {
         let api = api.clone();
         async move { api.get::<Vec<Account>>("/admin/users").await }
     });
     rsx! {
         details { summary { "Active rider accounts" }
-            if let Some(Ok(accounts)) = &*accounts.read() {
-                for account in accounts.iter().filter(|a| a.role == "courier" && a.status == "active") {
-                    p { key: "{account.id}", "{account.name} · {account.id}" }
-                }
+            match &*accounts.read() {
+                Some(Ok(accounts)) => rsx! {
+                    for account in accounts.iter().filter(|a| a.role == "courier" && a.status == "active") {
+                        p { key: "{account.id}", "{account.name} · {account.id}" }
+                    }
+                },
+                Some(Err(err)) => rsx! {
+                    RetryPanel {
+                        message: user_error_hint(err).to_owned(),
+                        onretry: move |_| accounts.restart(),
+                    }
+                },
+                None => rsx! { p { class: "muted", role: "status", "Loading active riders…" } },
             }
         }
     }
@@ -639,27 +749,32 @@ fn RiderDirectory() -> Element {
 fn RefundRow(id: String, amount: i64, status: String, onsaved: EventHandler<()>) -> Element {
     let api = use_context::<Api>();
     let mut reference = use_signal(String::new);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     rsx! {
         form { onsubmit: move |e| {
             e.prevent_default();
-            if busy() { return; }
+            let Some(lease) = BusyLease::try_enter(busy) else { return; };
+            error.set(String::new());
             let api = api.clone();
             let path = format!("/refunds/{id}/process");
             let body = RefundReference { reference: reference() };
-            busy.set(true);
             spawn(async move {
+                let _lease = lease;
                 match api.send::<Acknowledged, _>(Method::POST, &path, &body).await {
                     Ok(_) => onsaved.call(()),
-                    Err(e) => error.set(e.to_string()),
+                    Err(e) => {
+                        if e.is_ambiguous_submission() {
+                            onsaved.call(());
+                        }
+                        error.set(user_error_hint(&e).to_owned());
+                    }
                 }
-                busy.set(false);
             });
         },
             p { "Refund {peso(amount)} · {status}" }
-            label { "Receipt for refund already sent" input { required: true, minlength: "6", maxlength: "100", value: "{reference}", oninput: move |e| reference.set(e.value()) } }
-            button { disabled: busy(), "Record refund" }
+            label { "Receipt for refund already sent" input { required: true, disabled: busy(), minlength: "6", maxlength: "100", value: "{reference}", oninput: move |e| reference.set(e.value()) } }
+            button { disabled: busy(), if busy() { "Recording…" } else { "Record refund" } }
             if !error().is_empty() { p { role: "alert", "{error}" } }
         }
     }
@@ -677,8 +792,9 @@ fn PurchaseRow(item: Item, path: String, onsaved: EventHandler<()>) -> Element {
     let mut quantity = use_signal(|| format_milli_input(init_qty_milli));
     let mut price = use_signal(|| format_centavos_input(init_price_centavos));
     let mut unavailable = use_signal(|| item.unavailable);
-    let mut busy = use_signal(|| false);
-    let mut error = use_signal(String::new);
+    let busy = use_signal(|| false);
+    let mut status_msg = use_signal(String::new);
+    let mut is_error = use_signal(|| false);
     let live_actual = if unavailable() {
         Some(0)
     } else {
@@ -686,46 +802,74 @@ fn PurchaseRow(item: Item, path: String, onsaved: EventHandler<()>) -> Element {
             .zip(parse_peso_to_centavos(&price()))
             .and_then(|(q, p)| suki_shared::pricing::cost(p, q))
     };
+    let card_class = if item.unavailable {
+        "rider-purchase-card is-unavailable"
+    } else if item.actual_cost_centavos.is_some() {
+        "rider-purchase-card is-recorded"
+    } else {
+        "rider-purchase-card is-pending"
+    };
+    let status_chip = if item.unavailable {
+        ("rider-status rider-status--danger", "Unavailable")
+    } else if item.actual_cost_centavos.is_some() {
+        ("rider-status rider-status--ok", "Saved")
+    } else {
+        ("rider-status rider-status--warn", "Needs save")
+    };
     rsx! {
-        form { class: "rider-purchase-card", onsubmit: move |e| {
+        form { class: "{card_class}", onsubmit: move |e| {
             e.prevent_default();
-            if busy() { return; }
             let input = if unavailable() {
                 Purchase { actual_quantity_milli: 0, actual_unit_price_centavos: 0, unavailable: true }
             } else {
                 let Some(actual_quantity_milli) = parse_unit_to_milli(&quantity()) else {
-                    error.set("Enter a valid quantity (e.g. 1.5).".into());
+                    is_error.set(true);
+                    status_msg.set("Enter a valid quantity (e.g. 1.5).".into());
                     return;
                 };
                 let Some(actual_unit_price_centavos) = parse_peso_to_centavos(&price()) else {
-                    error.set("Enter a valid PHP price (e.g. 320.00).".into());
+                    is_error.set(true);
+                    status_msg.set("Enter a valid PHP price (e.g. 320.00).".into());
                     return;
                 };
                 Purchase { actual_quantity_milli, actual_unit_price_centavos, unavailable: false }
             };
+            let Some(lease) = BusyLease::try_enter(busy) else { return; };
             let api = api.clone();
             let endpoint = format!("{path}/items/{}/purchase", item.id);
-            busy.set(true);
+            is_error.set(false);
+            status_msg.set(String::new());
             spawn(async move {
+                let _lease = lease;
                 match api.send::<suki_shared::orders::PurchaseResult, _>(Method::PUT, &endpoint, &input).await {
-                    Ok(_) => { error.set("Purchase recorded.".into()); onsaved.call(()); }
-                    Err(e) => error.set(e.to_string()),
+                    Ok(_) => {
+                        is_error.set(false);
+                        status_msg.set("Purchase recorded.".into());
+                        onsaved.call(());
+                    }
+                    Err(e) => {
+                        is_error.set(true);
+                        status_msg.set(user_error_hint(&e).to_owned());
+                    }
                 }
-                busy.set(false);
             });
         },
             div { class: "rider-card-top",
-                strong { "{item.name}" }
-                small { class: "muted", "Est: {est_qty_str} {item.unit} @ ₱{est_price_str}" }
+                div {
+                    strong { "{item.name}" }
+                    div { small { class: "muted", "Est: {est_qty_str} {item.unit} @ ₱{est_price_str}" } }
+                }
+                span { class: "{status_chip.0}", "{status_chip.1}" }
             }
-            label { class: "check", input { r#type: "checkbox", checked: unavailable(), onchange: move |e| unavailable.set(e.checked()) } "Mark item unavailable" }
+            label { class: "check", input { r#type: "checkbox", disabled: busy(), checked: unavailable(), onchange: move |e| unavailable.set(e.checked()) } "Mark item unavailable" }
             div { class: "field-pair",
                 label { "Actual qty ({item.unit})"
-                    input { r#type: "text", inputmode: "decimal", required: true, value: "{quantity}", oninput: move |e| quantity.set(e.value()) }
+                    input { r#type: "text", inputmode: "decimal", required: true, disabled: busy(), value: "{quantity}", oninput: move |e| quantity.set(e.value()) }
                     div { class: "rider-quick-row",
                         button {
                             r#type: "button",
                             class: "rider-chip-btn",
+                            disabled: busy(),
                             onclick: move |_| {
                                 let cur = parse_unit_to_milli(&quantity()).unwrap_or(0);
                                 quantity.set(format_milli_input((cur - 500).max(0)));
@@ -735,6 +879,7 @@ fn PurchaseRow(item: Item, path: String, onsaved: EventHandler<()>) -> Element {
                         button {
                             r#type: "button",
                             class: "rider-chip-btn",
+                            disabled: busy(),
                             onclick: move |_| {
                                 let cur = parse_unit_to_milli(&quantity()).unwrap_or(0);
                                 quantity.set(format_milli_input(cur + 500));
@@ -744,6 +889,7 @@ fn PurchaseRow(item: Item, path: String, onsaved: EventHandler<()>) -> Element {
                         button {
                             r#type: "button",
                             class: "rider-chip-btn",
+                            disabled: busy(),
                             onclick: {
                                 let q = est_qty_str.clone();
                                 move |_| quantity.set(q.clone())
@@ -753,11 +899,12 @@ fn PurchaseRow(item: Item, path: String, onsaved: EventHandler<()>) -> Element {
                     }
                 }
                 label { "Unit price (₱)"
-                    input { r#type: "text", inputmode: "decimal", required: true, value: "{price}", oninput: move |e| price.set(e.value()) }
+                    input { r#type: "text", inputmode: "decimal", required: true, disabled: busy(), value: "{price}", oninput: move |e| price.set(e.value()) }
                     div { class: "rider-quick-row",
                         button {
                             r#type: "button",
                             class: "rider-chip-btn",
+                            disabled: busy(),
                             onclick: {
                                 let p = est_price_str.clone();
                                 move |_| price.set(p.clone())
@@ -778,8 +925,10 @@ fn PurchaseRow(item: Item, path: String, onsaved: EventHandler<()>) -> Element {
                     }
                 }
             }
-            button { class: "primary", disabled: busy(), "Record purchase" }
-            if !error().is_empty() { p { role: "status", "{error}" } }
+            button { class: "primary", disabled: busy(), if busy() { "Recording…" } else { "Record purchase" } }
+            if !status_msg().is_empty() {
+                p { role: if is_error() { "alert" } else { "status" }, "{status_msg}" }
+            }
         }
     }
 }

@@ -1,4 +1,9 @@
-use crate::{Api, Page, State, now};
+use crate::{
+    Api, Page, State, now,
+    resilience::{
+        BusyLease, CheckoutFailureAction, RetryPanel, classify_checkout_failure, user_error_hint,
+    },
+};
 use dioxus::prelude::*;
 use reqwest::Method;
 use suki_shared::{
@@ -24,24 +29,32 @@ pub fn Basket() -> Element {
     let mut payment = use_signal(|| PaymentMethod::CashOnDelivery);
     let mut quote = use_signal(|| None::<DeliveryQuote>);
     let mut addresses = use_signal(Vec::<Address>::new);
+    let mut addresses_error = use_signal(String::new);
     let mut error = use_signal(String::new);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let customer = state
         .account
         .read()
         .as_ref()
         .is_some_and(|a| a.has_role(Role::Customer));
     let signed_in = state.account.read().is_some();
-    use_future({
-        let api = api.clone();
-        move || {
-            let api = api.clone();
-            async move {
-                if customer && let Ok(saved) = api.get("/addresses").await {
-                    addresses.set(saved);
-                }
+    let addr_api = api.clone();
+    let mut load_addresses = use_resource(move || {
+        let api = addr_api.clone();
+        async move {
+            if !customer {
+                return Ok(Vec::new());
             }
+            api.get::<Vec<Address>>("/addresses").await
         }
+    });
+    use_effect(move || match &*load_addresses.read() {
+        Some(Ok(saved)) => {
+            addresses.set(saved.clone());
+            addresses_error.set(String::new());
+        }
+        Some(Err(err)) => addresses_error.set(err.to_string()),
+        None => {}
     });
 
     let lines = (state.basket)();
@@ -166,7 +179,6 @@ pub fn Basket() -> Element {
                                     form { style: "margin-top: .85rem;",
                                         onsubmit: move |event| {
                                             event.prevent_default();
-                                            if busy() { return; }
                                             let (Ok(lat), Ok(lng)) = (latitude().parse::<f64>(), longitude().parse::<f64>()) else {
                                                 error.set("Enter valid latitude and longitude.".into());
                                                 return;
@@ -180,20 +192,26 @@ pub fn Basket() -> Element {
                                                 error.set("Basket weight could not be validated.".into());
                                                 return;
                                             };
+                                            let Some(lease) = BusyLease::try_enter(busy) else { return; };
                                             let destination = WeightedDestination { address: address(), lat, lng, weight_grams };
                                             let api = quote_api.clone();
                                             quote.set(None);
-                                            busy.set(true);
                                             error.set(String::new());
                                             spawn(async move {
+                                                let _lease = lease;
                                                 match api.send(Method::POST, "/quotes/delivery", &destination).await {
                                                     Ok(result) => quote.set(Some(result)),
-                                                    Err(failure) => error.set(failure.to_string()),
+                                                    Err(failure) => error.set(user_error_hint(&failure).to_owned()),
                                                 }
-                                                busy.set(false);
                                             });
                                         },
                                         fieldset { disabled: !allow_edit,
+                                            if !addresses_error().is_empty() {
+                                                RetryPanel {
+                                                    message: format!("Could not load saved addresses: {}", addresses_error()),
+                                                    onretry: move |_| load_addresses.restart(),
+                                                }
+                                            }
                                             if !addresses.read().is_empty() {
                                                 label { "Saved addresses"
                                                     select { onchange: move |event| {
@@ -290,12 +308,14 @@ pub fn Basket() -> Element {
                                         }
                                     }
                                 } else {
-                                    p { "The last order submission may still have gone through. Retry the same request to confirm its result." }
+                                    div { class: "notice", role: "status",
+                                        p { "Your last order submission did not finish cleanly and may already have been received." }
+                                        p { class: "muted", style: "margin-bottom: 0;", "Tap Confirm last submission to safely check or finish it using the same idempotency key without placing a duplicate order." }
+                                    }
                                 }
                                 if !(error)().is_empty() { p { role: "alert", "{error}" } }
                                 button { class: "primary", style: "width: 100%; margin-top: .5rem;", disabled: busy() || (pending.is_none() && !can_checkout),
                                     onclick: move |_| {
-                                        if busy() { return; }
                                         let request = if let Some(existing) = (state.pending)() {
                                             existing
                                         } else {
@@ -321,13 +341,13 @@ pub fn Basket() -> Element {
                                                 }).collect(),
                                             }
                                         };
-                                        busy.set(true);
+                                        let Some(lease) = BusyLease::try_enter(busy) else { return; };
                                         error.set(String::new());
                                         let api = api.clone();
                                         spawn(async move {
+                                            let _lease = lease;
                                             if let Err(reason) = api.confirm_sensitive_action().await {
                                                 error.set(reason.to_string());
-                                                busy.set(false);
                                                 return;
                                             }
                                             state.pending.set(Some(request.clone()));
@@ -347,17 +367,37 @@ pub fn Basket() -> Element {
                                                     crate::navigate(state, Page::Orders, Some(result.id));
                                                 }
                                                 Err(failure) => {
-                                                    if failure.status.is_some_and(|status| (400..500).contains(&status) && status != 401 && status != 403) {
+                                                    if classify_checkout_failure(&failure) == CheckoutFailureAction::ClearPendingAndQuote {
                                                         state.pending.set(None);
                                                         quote.set(None);
                                                     }
-                                                    error.set(failure.to_string());
+                                                    error.set(user_error_hint(&failure).to_owned());
                                                 }
                                             }
-                                            busy.set(false);
                                         });
                                     },
                                     if busy() { "Please wait…" } else if pending.is_some() { "Confirm last submission" } else { "Place order" }
+                                }
+                                if pending.is_some() {
+                                    div { class: "actions", style: "margin-top: .5rem;",
+                                        button {
+                                            r#type: "button",
+                                            disabled: busy(),
+                                            onclick: move |_| crate::navigate(state, Page::Orders, None),
+                                            "View my orders"
+                                        }
+                                        button {
+                                            r#type: "button",
+                                            class: "quiet",
+                                            disabled: busy(),
+                                            onclick: move |_| {
+                                                state.pending.set(None);
+                                                quote.set(None);
+                                                error.set(String::new());
+                                            },
+                                            "Discard & edit basket"
+                                        }
+                                    }
                                 }
                             }
                         }

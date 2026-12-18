@@ -3,6 +3,7 @@ use crate::{
     api::delay,
     orders::{Chat, run_order_chat_stream},
     refresh_catalog,
+    resilience::{BusyLease, RetryPanel, user_error_hint},
     staff::{
         format_centavos_input, format_milli_input, parse_peso_to_centavos, parse_unit_to_milli,
     },
@@ -62,7 +63,7 @@ pub fn VendorDashboard(vendor_id: String) -> Element {
         let api = rep_api.clone();
         let id = rep_id.clone();
         async move {
-            api.get::<Reputation>(&format!("/reviews/reputation/vendor/{id}"))
+            api.get::<Reputation>(&format!("/reputation/vendor/{id}"))
                 .await
         }
     });
@@ -251,6 +252,7 @@ fn OrdersSection(
 ) -> Element {
     let mut filter = use_signal(|| OrderFilter::All);
     let selected_filter = filter();
+    let loading = queue.read().is_none();
     rsx! {
         section { class: "panel",
             div { class: "line", style: "margin-bottom: .65rem;",
@@ -258,7 +260,7 @@ fn OrdersSection(
                     p { class: "eyebrow", "FULFILLMENT QUEUE" }
                     h2 { "Incoming orders" }
                 }
-                button { class: "quiet refresh-link", onclick: move |_| onrefresh.call(()), "Refresh ↻" }
+                button { class: "quiet refresh-link", disabled: loading, onclick: move |_| onrefresh.call(()), if loading { "Refreshing…" } else { "Refresh ↻" } }
             }
             match &*queue.read() {
                 Some(Ok(rows)) => {
@@ -297,8 +299,13 @@ fn OrdersSection(
                         }
                     }
                 }
-                Some(Err(error)) => rsx! { p { role: "alert", "{error}" } },
-                None => rsx! { p { class: "muted", "Loading incoming orders…" } },
+                Some(Err(error)) => rsx! {
+                    RetryPanel {
+                        message: user_error_hint(error).to_owned(),
+                        onretry: move |_| onrefresh.call(()),
+                    }
+                },
+                None => rsx! { p { class: "muted", role: "status", "Loading incoming orders…" } },
             }
         }
     }
@@ -420,27 +427,29 @@ fn PaymentProfile() -> Element {
     let api = use_context::<Api>();
     let mut number = use_signal(String::new);
     let mut ready = use_signal(|| false);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut message = use_signal(String::new);
+    let mut load_error = use_signal(String::new);
     let mut is_error = use_signal(|| false);
     let load = api.clone();
-    use_future(move || {
+    let mut profile_res = use_resource(move || {
         let api = load.clone();
         async move {
-            match api
-                .get::<VendorPaymentProfile>("/vendor/payment-profile")
+            api.get::<VendorPaymentProfile>("/vendor/payment-profile")
                 .await
-            {
-                Ok(profile) => {
-                    number.set(profile.gcash_number.unwrap_or_default());
-                    ready.set(true);
-                }
-                Err(error) => {
-                    is_error.set(true);
-                    message.set(error.to_string());
-                }
-            }
         }
+    });
+    use_effect(move || match &*profile_res.read() {
+        Some(Ok(profile)) => {
+            number.set(profile.gcash_number.clone().unwrap_or_default());
+            ready.set(true);
+            load_error.set(String::new());
+        }
+        Some(Err(error)) => {
+            ready.set(false);
+            load_error.set(user_error_hint(error).to_owned());
+        }
+        None => {}
     });
     let has_gcash = !number().trim().is_empty();
     rsx! {
@@ -452,21 +461,32 @@ fn PaymentProfile() -> Element {
                 }
                 span {
                     class: if !ready() { "pill-tag" } else if has_gcash { "pill-tag ok" } else { "pill-tag warn" },
-                    if !ready() { "Loading…" } else if has_gcash { "GCash active" } else { "COD only" }
+                    if !load_error().is_empty() { "Load failed" } else if !ready() { "Loading…" } else if has_gcash { "GCash active" } else { "COD only" }
                 }
             }
             p { class: "muted", style: "font-size: .88rem;",
                 "Customers see this 11-digit number only on orders placed with GCash. Leave it blank to accept Cash on Delivery only."
             }
+            if !load_error().is_empty() {
+                RetryPanel {
+                    message: load_error(),
+                    onretry: move |_| {
+                        load_error.set(String::new());
+                        profile_res.restart();
+                    },
+                }
+            }
             form { onsubmit: move |e| {
                 e.prevent_default();
-                if busy() || !ready() { return; }
+                if !ready() { return; }
+                let Some(lease) = BusyLease::try_enter(busy) else { return; };
                 let api = api.clone();
                 let raw = number().trim().to_owned();
                 let body = VendorPaymentProfile { gcash_number: (!raw.is_empty()).then_some(raw) };
-                busy.set(true);
                 is_error.set(false);
+                message.set(String::new());
                 spawn(async move {
+                    let _lease = lease;
                     let result = async {
                         api.confirm_sensitive_action().await?;
                         api.send::<Acknowledged, _>(Method::PUT, "/vendor/payment-profile", &body).await
@@ -478,10 +498,9 @@ fn PaymentProfile() -> Element {
                         }
                         Err(err) => {
                             is_error.set(true);
-                            message.set(err.to_string());
+                            message.set(user_error_hint(&err).to_owned());
                         }
                     }
-                    busy.set(false);
                 });
             },
                 div { class: "field-pair", style: "align-items: end; flex-wrap: wrap;",
@@ -518,7 +537,8 @@ fn InventoryRow(product: Product, onedit: EventHandler<Product>) -> Element {
     let api = use_context::<Api>();
     let mut state = use_context::<State>();
     let mut price = use_signal(|| format_centavos_input(product.price_centavos));
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
+    let mut row_error = use_signal(String::new);
     let pid = product.id;
     let available = product.available;
     let toggle_api = api.clone();
@@ -562,23 +582,23 @@ fn InventoryRow(product: Product, onedit: EventHandler<Product>) -> Element {
                     style: "margin-bottom: .6rem; padding-top: .55rem; border-top: 1px solid #f1e9e3;",
                     onsubmit: move |e| {
                         e.prevent_default();
-                        if busy() { return; }
                         let Some(price_centavos) = parse_peso_to_centavos(&price()) else {
-                            state.notice.set("Enter a valid PHP price such as 120.00.".into());
+                            row_error.set("Enter a valid PHP price such as 120.00.".into());
                             return;
                         };
+                        let Some(lease) = BusyLease::try_enter(busy) else { return; };
                         let api = api.clone();
                         let product_name = product.name.clone();
-                        busy.set(true);
+                        row_error.set(String::new());
                         spawn(async move {
+                            let _lease = lease;
                             match api.send::<Acknowledged, _>(Method::PATCH, &format!("/vendor/goods/{pid}/price"), &UpdatePriceDto { price_centavos }).await {
                                 Ok(_) => {
                                     state.notice.set(format!("Updated {product_name} price."));
                                     refresh_catalog(&api, state).await;
                                 }
-                                Err(error) => state.notice.set(error.to_string()),
+                                Err(error) => row_error.set(user_error_hint(&error).to_owned()),
                             }
-                            busy.set(false);
                         });
                     },
                     label { style: "font-size: .78rem;",
@@ -592,6 +612,7 @@ fn InventoryRow(product: Product, onedit: EventHandler<Product>) -> Element {
                                 r#type: "text",
                                 inputmode: "decimal",
                                 required: true,
+                                disabled: busy(),
                                 style: "min-height: 38px;",
                                 value: "{price}",
                                 oninput: move |e| price.set(e.value()),
@@ -599,10 +620,14 @@ fn InventoryRow(product: Product, onedit: EventHandler<Product>) -> Element {
                             button {
                                 style: "min-height: 38px; padding: .35rem .7rem; flex: 0 0 auto;",
                                 disabled: busy(),
-                                "Save"
+                                if busy() { "…" } else { "Save" }
                             }
                         }
                     }
+                }
+
+                if !row_error().is_empty() {
+                    p { role: "alert", style: "font-size: .82rem; margin: 0 0 .5rem;", "{row_error}" }
                 }
 
                 div { class: "line", style: "gap: .45rem; margin-top: auto; border: 0; padding: 0;",
@@ -610,15 +635,15 @@ fn InventoryRow(product: Product, onedit: EventHandler<Product>) -> Element {
                         style: "flex: 1; font-size: .82rem;",
                         disabled: busy(),
                         onclick: move |_| {
-                            if busy() { return; }
+                            let Some(lease) = BusyLease::try_enter(busy) else { return; };
                             let api = toggle_api.clone();
-                            busy.set(true);
+                            row_error.set(String::new());
                             spawn(async move {
+                                let _lease = lease;
                                 match api.send::<Acknowledged, _>(Method::PATCH, &format!("/vendor/goods/{pid}/availability"), &ProductAvailability { available: !available }).await {
                                     Ok(_) => refresh_catalog(&api, state).await,
-                                    Err(error) => state.notice.set(error.to_string()),
+                                    Err(error) => row_error.set(user_error_hint(&error).to_owned()),
                                 }
-                                busy.set(false);
                             });
                         },
                         if available { "Mark sold out" } else { "Restock" }
@@ -683,7 +708,7 @@ fn ProductForm(product: Option<Product>, onclose: EventHandler<()>) -> Element {
     });
     let mut photo_selection = use_signal(|| None::<PhotoSelection>);
     let reading_photo = use_signal(|| false);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut error = use_signal(String::new);
     let preview_peso = parse_peso_to_centavos(&price()).map(peso);
     let selected = photo_selection();
@@ -710,7 +735,7 @@ fn ProductForm(product: Option<Product>, onclose: EventHandler<()>) -> Element {
                 }
                 form { onsubmit: move |e| {
                     e.prevent_default();
-                    if busy() || reading_photo() { return; }
+                    if reading_photo() { return; }
                     let Ok(weight_grams) = grams().trim().parse::<i64>() else {
                         error.set("Enter unit weight in grams as a whole number (e.g. 1000).".into());
                         return;
@@ -724,6 +749,7 @@ fn ProductForm(product: Option<Product>, onclose: EventHandler<()>) -> Element {
                         error.set("Select a JPEG, PNG or WebP photo.".into());
                         return;
                     }
+                    let Some(lease) = BusyLease::try_enter(busy) else { return; };
                     let chosen_category = {
                         let current = category();
                         if current.is_empty() {
@@ -734,9 +760,9 @@ fn ProductForm(product: Option<Product>, onclose: EventHandler<()>) -> Element {
                     };
                     let body = CreateProductDto { name: name(), description: description(), category: chosen_category, unit: unit(), weight_grams, price_centavos };
                     let api = api.clone();
-                    busy.set(true);
                     error.set(String::new());
                     spawn(async move {
+                        let _lease = lease;
                         let result = if let Some(id) = pid {
                             api.upload::<Acknowledged>(Method::PUT, &format!("/vendor/goods/{id}"), &body, chosen_photo).await.map(|_| ())
                         } else {
@@ -753,10 +779,9 @@ fn ProductForm(product: Option<Product>, onclose: EventHandler<()>) -> Element {
                                     }
                                     .into(),
                                 );
-                                busy.set(false);
                                 onclose.call(());
                             }
-                            Err(failure) => { error.set(failure.to_string()); busy.set(false); }
+                            Err(failure) => error.set(user_error_hint(&failure).to_owned()),
                         }
                     });
                 },
@@ -831,22 +856,22 @@ fn ProductForm(product: Option<Product>, onclose: EventHandler<()>) -> Element {
                         }
                         div { style: "display: grid; gap: .65rem;",
                             label { "Product name"
-                                input { required: true, maxlength: "120", placeholder: "e.g., Fresh Davao Mangoes", value: "{name}", oninput: move |e| name.set(e.value()) }
+                                input { required: true, disabled: busy(), maxlength: "120", placeholder: "e.g., Fresh Davao Mangoes", value: "{name}", oninput: move |e| name.set(e.value()) }
                             }
                             label { "Description & cut notes"
-                                textarea { maxlength: "4000", placeholder: "Quality notes, ripeness, or harvest details", value: "{description}", oninput: move |e| description.set(e.value()) }
+                                textarea { disabled: busy(), maxlength: "4000", placeholder: "Quality notes, ripeness, or harvest details", value: "{description}", oninput: move |e| description.set(e.value()) }
                             }
                             label { "Category"
-                                select { required: true, value: "{category}", onchange: move |e| category.set(e.value()),
+                                select { required: true, disabled: busy(), value: "{category}", onchange: move |e| category.set(e.value()),
                                     for option in state.categories.read().iter() { option { key: "{option}", value: "{option}", "{option}" } }
                                 }
                             }
                             div { class: "field-pair",
                                 label { "Selling unit"
-                                    input { required: true, maxlength: "30", placeholder: "kg, bundle, tray", value: "{unit}", oninput: move |e| unit.set(e.value()) }
+                                    input { required: true, disabled: busy(), maxlength: "30", placeholder: "kg, bundle, tray", value: "{unit}", oninput: move |e| unit.set(e.value()) }
                                 }
                                 label { "Weight per unit (grams)"
-                                    input { r#type: "number", required: true, min: "1", max: "50000", value: "{grams}", oninput: move |e| grams.set(e.value()) }
+                                    input { r#type: "number", required: true, disabled: busy(), min: "1", max: "50000", value: "{grams}", oninput: move |e| grams.set(e.value()) }
                                 }
                             }
                             label {
@@ -855,7 +880,7 @@ fn ProductForm(product: Option<Product>, onclose: EventHandler<()>) -> Element {
                                 } else {
                                     "Price in PHP (e.g. 120.00)"
                                 }
-                                input { r#type: "text", inputmode: "decimal", required: true, placeholder: "120.00", value: "{price}", oninput: move |e| price.set(e.value()) }
+                                input { r#type: "text", inputmode: "decimal", required: true, disabled: busy(), placeholder: "120.00", value: "{price}", oninput: move |e| price.set(e.value()) }
                             }
                         }
                     }
@@ -882,7 +907,8 @@ fn IncomingRow(
     let max_qty_str = format_milli_input(max_qty_milli);
     let init_qty = row.available_quantity_milli.unwrap_or(max_qty_milli);
     let mut quantity = use_signal(|| format_milli_input(init_qty));
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
+    let mut row_error = use_signal(String::new);
     let can_confirm = can_confirm_status(&row.order_status);
     let needs_action = needs_vendor_action(&row);
     let (badge_bg, badge_fg, badge_text) = status_style(&row.order_status, needs_action);
@@ -943,21 +969,24 @@ fn IncomingRow(
                                     style: "gap: .45rem;",
                                     onsubmit: move |e| {
                                         e.prevent_default();
-                                        if busy() { return; }
                                         let Some(available_quantity_milli) = parse_unit_to_milli(&quantity()) else {
-                                            state.notice.set("Enter a valid available quantity (e.g. 1.5).".into());
+                                            row_error.set("Enter a valid available quantity (e.g. 1.5).".into());
                                             return;
                                         };
+                                        let Some(lease) = BusyLease::try_enter(busy) else { return; };
                                         let available_quantity_milli = available_quantity_milli.clamp(0, max_qty_milli);
                                         let api = api.clone();
                                         let path = format!("/vendor/items/{}", row.item_id);
-                                        busy.set(true);
+                                        row_error.set(String::new());
                                         spawn(async move {
+                                            let _lease = lease;
                                             match api.send::<Acknowledged, _>(Method::PUT, &path, &Availability { available_quantity_milli }).await {
                                                 Ok(_) => onconfirm.call(()),
-                                                Err(error) => state.notice.set(error.to_string()),
+                                                Err(error) => {
+                                                    row_error.set(user_error_hint(&error).to_owned());
+                                                    state.notice.set(error.to_string());
+                                                }
                                             }
-                                            busy.set(false);
                                         });
                                     },
                                     label { style: "font-size: .8rem;",
@@ -967,6 +996,7 @@ fn IncomingRow(
                                                 r#type: "text",
                                                 inputmode: "decimal",
                                                 required: true,
+                                                disabled: busy(),
                                                 style: "flex: 1; min-width: 7rem;",
                                                 value: "{quantity}",
                                                 oninput: move |e| quantity.set(e.value()),
@@ -1008,6 +1038,9 @@ fn IncomingRow(
                                                 if busy() { "Saving…" } else { "Confirm availability" }
                                             }
                                         }
+                                    }
+                                    if !row_error().is_empty() {
+                                        p { role: "alert", style: "margin: .2rem 0 0; font-size: .82rem;", "{row_error}" }
                                     }
                                 }
                             }

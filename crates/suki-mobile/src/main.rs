@@ -5,6 +5,7 @@ mod gps;
 mod map;
 mod market;
 mod orders;
+mod resilience;
 mod rider;
 mod staff;
 mod styles;
@@ -14,6 +15,7 @@ mod vendor;
 
 use api::Api;
 use dioxus::prelude::*;
+use resilience::{CatalogLoadState, RetryPanel};
 use suki_shared::{
     admin::Settings,
     auth::{Account, Role, SessionAccount},
@@ -227,6 +229,10 @@ struct State {
     vendor_epoch: Signal<u64>,
     admin_epoch: Signal<u64>,
     live_connected: Signal<bool>,
+    live_ever_connected: Signal<bool>,
+    catalog_status: Signal<CatalogLoadState>,
+    catalog_error: Signal<String>,
+    restore_error: Signal<Option<String>>,
 }
 
 fn can_open_dashboard(account: &Account, admin_access: bool) -> bool {
@@ -275,6 +281,10 @@ fn App() -> Element {
         vendor_epoch: use_signal(|| 0),
         admin_epoch: use_signal(|| 0),
         live_connected: use_signal(|| false),
+        live_ever_connected: use_signal(|| false),
+        catalog_status: use_signal(|| CatalogLoadState::Loading),
+        catalog_error: use_signal(String::new),
+        restore_error: use_signal(|| None),
     };
     let api = match api {
         Ok(api) => api,
@@ -305,6 +315,7 @@ fn App() -> Element {
                     apply_route(state, requested_page, requested_order, true);
                 }
                 Err(reason) if crate::vault::NATIVE && reason.status != Some(401) => {
+                    state.restore_error.set(Some(reason.to_string()));
                     state.notice.set(reason.to_string());
                     apply_route(state, Page::Account, None, true);
                 }
@@ -357,6 +368,7 @@ fn App() -> Element {
                     match event {
                         LiveApp::Connected => {
                             state.live_connected.set(true);
+                            state.live_ever_connected.set(true);
                             backoff = 1000;
                             if first_connect {
                                 first_connect = false;
@@ -472,6 +484,49 @@ fn App() -> Element {
             if crate::vault::NATIVE && (state.biometric_offer)() && account.is_some() {
                 account::BiometricOffer {}
             }
+            if account.is_some() && !(state.live_connected)() && (state.live_ever_connected)() {
+                div { class: "connection-banner", role: "status",
+                    span { "Connection interrupted—reconnecting live updates…" }
+                    button {
+                        r#type: "button",
+                        class: "quiet",
+                        onclick: move |_| bump_all_sync(state),
+                        "Sync now"
+                    }
+                }
+            }
+            if let Some(restore_msg) = (state.restore_error)() {
+                RetryPanel {
+                    message: restore_msg,
+                    action_label: "Retry session".to_string(),
+                    onretry: {
+                        let api = api.clone();
+                        move |_| {
+                            let api = api.clone();
+                            spawn(async move {
+                                match api.restore().await {
+                                    Ok(SessionAccount { account, admin_access, .. }) => {
+                                        state.restore_error.set(None);
+                                        state.notice.set(String::new());
+                                        state.admin_access.set(admin_access);
+                                        let home = home_for(&account, admin_access);
+                                        state.account.set(Some(account));
+                                        apply_route(state, home, None, true);
+                                        refresh_catalog(&api, state).await;
+                                    }
+                                    Err(err) if err.status == Some(401) => {
+                                        state.restore_error.set(None);
+                                        state.notice.set(err.to_string());
+                                    }
+                                    Err(err) => {
+                                        state.restore_error.set(Some(err.to_string()));
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
             if !(state.notice)().is_empty() {
                 div { class: "notice global", role: "status",
                     span { "{state.notice}" }
@@ -531,17 +586,39 @@ fn App() -> Element {
 }
 
 async fn refresh_catalog(api: &Api, mut state: State) {
+    if state.catalog.peek().is_empty() {
+        state.catalog_status.set(CatalogLoadState::Loading);
+    }
+    let mut first_error: Option<String> = None;
     match api.get("/products").await {
-        Ok(products) => state.catalog.set(products),
-        Err(error) => state.notice.set(error.to_string()),
+        Ok(products) => {
+            state.catalog.set(products);
+            state.catalog_status.set(CatalogLoadState::Ready);
+        }
+        Err(error) => {
+            first_error.get_or_insert_with(|| error.to_string());
+            if state.catalog.peek().is_empty() {
+                state.catalog_status.set(CatalogLoadState::Failed);
+            }
+        }
     }
     match api.get("/categories").await {
         Ok(categories) => state.categories.set(categories),
-        Err(error) => state.notice.set(error.to_string()),
+        Err(error) => {
+            first_error.get_or_insert_with(|| error.to_string());
+        }
     }
     match api.get("/settings").await {
         Ok(settings) => state.settings.set(Some(settings)),
-        Err(error) => state.notice.set(error.to_string()),
+        Err(error) => {
+            first_error.get_or_insert_with(|| error.to_string());
+        }
+    }
+    if let Some(message) = first_error {
+        state.catalog_error.set(message.clone());
+        state.notice.set(message);
+    } else {
+        state.catalog_error.set(String::new());
     }
 }
 

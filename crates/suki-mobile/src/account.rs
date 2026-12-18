@@ -1,4 +1,7 @@
-use crate::{Api, Page, State};
+use crate::{
+    Api, Page, State,
+    resilience::{BusyLease, user_error_hint},
+};
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use reqwest::Method;
@@ -24,7 +27,7 @@ struct RegistrationRequest<'a> {
 pub fn AccountScreen() -> Element {
     let api = use_context::<Api>();
     let mut state = use_context::<State>();
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut register = use_signal(|| false);
     let mut signup_role = use_signal(|| Role::Customer);
     let mut email = use_signal(String::new);
@@ -127,18 +130,18 @@ pub fn AccountScreen() -> Element {
                                     onchange: move |e| {
                                         let Some(file) = e.files().into_iter().next() else { return; };
                                         if file.size() > suki_shared::catalog::MAX_PHOTO_BYTES as u64 { error.set("Photo exceeds 5 MiB.".into()); return; }
+                                        let Some(lease) = BusyLease::try_enter(busy) else { return; };
                                         let api = avatar_api.clone();
-                                        busy.set(true);
                                         error.set(String::new());
                                         spawn(async move {
+                                            let _lease = lease;
                                             match file.read_bytes().await {
                                                 Ok(bytes) => match api.upload_avatar(bytes.to_vec()).await {
                                                     Ok(image) => avatar.set(image.image),
-                                                    Err(failure) => error.set(failure.to_string()),
+                                                    Err(failure) => error.set(user_error_hint(&failure).to_owned()),
                                                 },
                                                 Err(_) => error.set("Unable to read photo.".into()),
                                             }
-                                            busy.set(false);
                                         });
                                     },
                                 }
@@ -146,26 +149,26 @@ pub fn AccountScreen() -> Element {
                             small { class: "muted", "JPEG, PNG, or WebP · max 5 MiB" }
                             if !(error)().is_empty() { p { role: "alert", "{error}" } }
                             button { class: "signout", disabled: (state.signing_out)(), onclick: move |_| {
-                                if (state.signing_out)() { return; }
+                                let Some(lease) = BusyLease::try_enter(state.signing_out) else { return; };
                                 let api = api.clone();
-                                state.signing_out.set(true);
                                 spawn_forever(async move {
+                                    let _lease = lease;
                                     match api.logout().await {
                                         Ok(warning) => {
                                             state.admin_access.set(false);
                                             state.account.set(None);
                                             state.biometric_offer.set(false);
+                                            state.restore_error.set(None);
                                             state.basket.write().clear();
                                             state.favorites.write().clear();
                                             state.pending.set(None);
                                             state.notice.set(warning.unwrap_or_else(|| "Signed out.".into()));
                                             crate::navigate(state, Page::Market, None);
                                         }
-                                        Err(failure) => state.notice.set(failure.to_string()),
+                                        Err(failure) => state.notice.set(user_error_hint(&failure).to_owned()),
                                     }
-                                    state.signing_out.set(false);
                                 });
-                            }, "Sign out" }
+                            }, if (state.signing_out)() { "Signing out…" } else { "Sign out" } }
                         }
                     }
                     div { class: "account-stack",
@@ -211,7 +214,7 @@ pub fn AccountScreen() -> Element {
             form { style: "margin-top: 1rem;",
                 onsubmit: move |event| {
                     event.prevent_default();
-                    if busy() { return; }
+                    let Some(lease) = BusyLease::try_enter(busy) else { return; };
                     let api = api.clone();
                     let login = Login { email: email(), password: password() };
                     let registration = register().then(|| Registration {
@@ -220,9 +223,10 @@ pub fn AccountScreen() -> Element {
                         role: signup_role().as_str().into(),
                         shop_name: (signup_role() == Role::Vendor).then(&*shop),
                     });
-                    busy.set(true);
                     error.set(String::new());
                     spawn(async move {
+                        let _lease = lease;
+                        let mut registered_active = false;
                         let result = async {
                             if let Some(registration) = registration {
                                 let body = RegistrationRequest {
@@ -241,11 +245,13 @@ pub fn AccountScreen() -> Element {
                                     return Ok::<_, crate::api::Failure>(());
                                 }
                                 register.set(false);
+                                registered_active = true;
                             }
                             let (SessionAccount { account, admin_access, approved_at }, storage_warning) = api.login(&login).await?;
                             if crate::vault::NATIVE && storage_warning.is_none() && matches!(api.biometric_enabled().await, Ok(false)) {
                                 state.biometric_offer.set(true);
                             }
+                            state.restore_error.set(None);
                             state.admin_access.set(admin_access);
                             state.notice.set(if let Some(warning) = storage_warning { warning } else if approved_at.is_some() && matches!(account.role.as_str(), "vendor" | "courier") {
                                 "Your application has been approved. Your dashboard is ready.".into()
@@ -258,8 +264,13 @@ pub fn AccountScreen() -> Element {
                             password.set(String::new());
                             Ok(())
                         }.await;
-                        if let Err(failure) = result { error.set(failure.to_string()); }
-                        busy.set(false);
+                        if let Err(failure) = result {
+                            if registered_active {
+                                error.set(format!("Account created, but sign-in failed: {}", user_error_hint(&failure)));
+                            } else {
+                                error.set(user_error_hint(&failure).to_owned());
+                            }
+                        }
                     });
                 },
                 fieldset { disabled: busy(),
@@ -306,7 +317,7 @@ pub fn AccountScreen() -> Element {
 fn SessionSettings() -> Element {
     let api = use_context::<Api>();
     let mut sessions = use_signal(|| None::<Vec<DeviceSession>>);
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut biometric = use_signal(|| false);
     let mut error = use_signal(String::new);
     let probe = api.clone();
@@ -331,15 +342,15 @@ fn SessionSettings() -> Element {
                     h2 { "Sign-in and devices" }
                 }
                 button { r#type: "button", disabled: busy(), onclick: move |_| {
+                    let Some(lease) = BusyLease::try_enter(busy) else { return; };
                     let api = refresh.clone();
-                    busy.set(true);
                     error.set(String::new());
                     spawn(async move {
+                        let _lease = lease;
                         match api.get("/auth/sessions").await {
                             Ok(data) => sessions.set(Some(data)),
-                            Err(failure) => error.set(failure.to_string()),
+                            Err(failure) => error.set(user_error_hint(&failure).to_owned()),
                         }
-                        busy.set(false);
                     });
                 }, if sessions().is_some() { "Refresh devices" } else { "View active devices" } }
             }
@@ -347,16 +358,16 @@ fn SessionSettings() -> Element {
             if crate::vault::NATIVE {
                 p { "Use your device’s fingerprint, Face ID, or screen lock to unlock Suki and confirm checkout or payment changes." }
                 button { r#type: "button", disabled: busy(), onclick: move |_| {
+                    let Some(lease) = BusyLease::try_enter(busy) else { return; };
                     let enable = !biometric();
                     let api = toggle.clone();
-                    busy.set(true);
                     error.set(String::new());
                     spawn(async move {
+                        let _lease = lease;
                         match api.set_biometrics(enable).await {
                             Ok(()) => biometric.set(enable),
                             Err(failure) => error.set(failure.to_string()),
                         }
-                        busy.set(false);
                     });
                 }, if biometric() { "Disable biometric login" } else { "Enable biometric login" } }
             }
@@ -373,16 +384,16 @@ fn SessionSettings() -> Element {
                                 let api = api.clone();
                                 let id = session.id.clone();
                                 move |_| {
+                                    let Some(lease) = BusyLease::try_enter(busy) else { return; };
                                     let api = api.clone();
                                     let id = id.clone();
-                                    busy.set(true);
                                     error.set(String::new());
                                     spawn(async move {
+                                        let _lease = lease;
                                         match api.send::<Acknowledged, _>(Method::DELETE, &format!("/auth/sessions/{id}"), &()).await {
                                             Ok(_) => if let Some(entries) = sessions.write().as_mut() { entries.retain(|s| s.id != id); },
-                                            Err(failure) => error.set(failure.to_string()),
+                                            Err(failure) => error.set(user_error_hint(&failure).to_owned()),
                                         }
-                                        busy.set(false);
                                     });
                                 }
                             }, "Sign out device" }
@@ -399,15 +410,15 @@ fn SessionSettings() -> Element {
 pub fn BiometricOffer() -> Element {
     let api = use_context::<Api>();
     let mut state = use_context::<State>();
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     rsx! {
         section { class: "notice", aria_label: "Biometric login",
             p { "Use fingerprint or Face ID to unlock Suki next time?" }
             button { r#type: "button", disabled: busy(), onclick: move |_| {
-                if busy() { return; }
-                busy.set(true);
+                let Some(lease) = BusyLease::try_enter(busy) else { return; };
                 let api = api.clone();
                 spawn(async move {
+                    let _lease = lease;
                     match api.set_biometrics(true).await {
                         Ok(()) => {
                             state.biometric_offer.set(false);
@@ -415,7 +426,6 @@ pub fn BiometricOffer() -> Element {
                         }
                         Err(error) => state.notice.set(error.to_string()),
                     }
-                    busy.set(false);
                 });
             }, "Enable biometric login" }
             button { r#type: "button", disabled: busy(), onclick: move |_| state.biometric_offer.set(false), "Not now" }

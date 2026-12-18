@@ -1,4 +1,9 @@
-use crate::{Api, Page, State, api::delay, orders::davao_date};
+use crate::{
+    Api, Page, State,
+    api::{FailureKind, delay},
+    orders::davao_date,
+    resilience::{BusyLease, RetryPanel, user_error_hint},
+};
 use dioxus::prelude::*;
 use reqwest::Method;
 use suki_shared::{
@@ -27,8 +32,14 @@ pub fn RiderDashboard(rider_id: String) -> Element {
         let api = rep_api.clone();
         let id = rep_id.clone();
         async move {
-            api.get::<Reputation>(&format!("/reviews/reputation/rider/{id}"))
+            api.get::<Reputation>(&format!("/reputation/rider/{id}"))
                 .await
+        }
+    });
+    let mut cached_orders = use_signal(|| None::<Vec<Order>>);
+    use_effect(move || {
+        if let Some(Ok(rows)) = &*orders.read() {
+            cached_orders.set(Some(rows.clone()));
         }
     });
 
@@ -47,10 +58,8 @@ pub fn RiderDashboard(rider_id: String) -> Element {
         }
     });
 
-    let all_orders = match &*orders.read() {
-        Some(Ok(rows)) => rows.clone(),
-        _ => Vec::new(),
-    };
+    let all_orders = cached_orders().unwrap_or_default();
+    let orders_loading = orders.read().is_none();
 
     let active_pickups = all_orders
         .iter()
@@ -116,12 +125,13 @@ pub fn RiderDashboard(rider_id: String) -> Element {
                         span { class: "eyebrow", "Bankerohan Dispatch" }
                     }
                     h1 { "Rider dashboard" }
-                    p { class: "muted rider-subline", "Pickup hub: Bankerohan · Base ₱85 + ₱7/km + ₱5/kg" }
+                    p { class: "muted rider-subline", "Pickup hub: Bankerohan Public Market · Tap any order for items & route" }
                 }
                 button {
                     class: "rider-refresh-btn",
+                    disabled: orders_loading,
                     onclick: move |_| orders.restart(),
-                    "Refresh"
+                    if orders_loading { "Refreshing…" } else { "Refresh" }
                 }
             }
 
@@ -159,8 +169,16 @@ pub fn RiderDashboard(rider_id: String) -> Element {
             if let (Some(active_run), Some(nav_url)) = (out_for_delivery.first(), active_nav_url.as_ref()) {
                 div { class: "panel rider-active-banner",
                     div { class: "rider-active-banner__copy",
-                        span { class: "eyebrow", "Active delivery run" }
-                        strong { "#{short_id(&active_run.id)} · {active_run.address}" }
+                        span { class: "eyebrow", "Active delivery run · {active_run.distance_meters as f64 / 1000.0:.1} km" }
+                        strong { "#{short_id(&active_run.id)} · {suki_shared::addresses::display_address_text(&active_run.address)}" }
+                        if active_run.is_cod() && active_run.payment_status == "cod_pending" {
+                            span {
+                                class: "rider-meta-chip rider-meta-chip--cod",
+                                "Collect {peso(active_run.final_goods_centavos.unwrap_or(active_run.goods_subtotal_centavos) + active_run.delivery_fee_centavos)} cash"
+                            }
+                        } else {
+                            span { class: "rider-meta-chip rider-meta-chip--paid", "Prepaid · No cash to collect" }
+                        }
                     }
                     div { class: "rider-active-banner__actions",
                         a {
@@ -219,28 +237,42 @@ pub fn RiderDashboard(rider_id: String) -> Element {
             }
 
             match &*orders.read() {
-                None => rsx! { p { class: "empty", "Loading assigned deliveries…" } },
-                Some(Err(e)) => rsx! { p { class: "notice", role: "alert", "{e}" } },
-                Some(Ok(_)) if visible.is_empty() => rsx! {
-                    div { class: "empty state-empty rider-empty-box",
-                        span { class: "empty-icon", "🛵" }
-                        h2 { "No deliveries match this view" }
-                        p { "Assigned Bankerohan market orders will appear here as soon as dispatch assigns them to your account." }
+                None if cached_orders().is_none() => rsx! { p { class: "empty", role: "status", "Loading assigned deliveries…" } },
+                Some(Err(e)) if cached_orders().is_none() => rsx! {
+                    RetryPanel {
+                        message: user_error_hint(e).to_owned(),
+                        busy: orders_loading,
+                        onretry: move |_| orders.restart(),
                     }
                 },
-                Some(Ok(_)) => rsx! {
-                    div { class: "rider-queue",
-                        for order in visible {
-                            RiderOrderCard {
-                                key: "{order.id}",
-                                order: order.clone(),
-                                onopen: move |id: String| {
-                                    crate::navigate(state, Page::Orders, Some(id));
-                                },
-                                onupdated: move |msg: String| {
-                                    notice.set(msg);
-                                    orders.restart();
-                                },
+                _ => rsx! {
+                    if let Some(Err(e)) = &*orders.read() {
+                        RetryPanel {
+                            message: format!("Could not refresh deliveries: {}", user_error_hint(e)),
+                            busy: orders_loading,
+                            onretry: move |_| orders.restart(),
+                        }
+                    }
+                    if visible.is_empty() {
+                        div { class: "empty state-empty rider-empty-box",
+                            span { class: "empty-icon", "🛵" }
+                            h2 { "No deliveries match this view" }
+                            p { "Assigned Bankerohan market orders will appear here as soon as dispatch assigns them to your account." }
+                        }
+                    } else {
+                        div { class: "rider-queue",
+                            for order in visible {
+                                RiderOrderCard {
+                                    key: "{order.id}",
+                                    order: order.clone(),
+                                    onopen: move |id: String| {
+                                        crate::navigate(state, Page::Orders, Some(id));
+                                    },
+                                    onupdated: move |msg: String| {
+                                        notice.set(msg);
+                                        orders.restart();
+                                    },
+                                }
                             }
                         }
                     }
@@ -274,7 +306,9 @@ fn RiderGpsBanner(orders: Vec<Order>) -> Element {
                     return;
                 }
             };
-            let sender = api.location_sender(&order_id);
+            let mut sender = api.location_sender(&order_id);
+            let mut reconnects = 0_u8;
+            const BACKOFF_MS: [u32; 3] = [2_000, 4_000, 8_000];
             loop {
                 match source.position().await {
                     Ok(position) => {
@@ -284,10 +318,20 @@ fn RiderGpsBanner(orders: Vec<Order>) -> Element {
                             break;
                         };
                         if sender.unbounded_send(body).is_err() {
+                            if let Some(&wait_ms) = BACKOFF_MS.get(reconnects as usize) {
+                                reconnects += 1;
+                                status.set(format!(
+                                    "Tracking interrupted—reconnecting ({reconnects}/3)…"
+                                ));
+                                delay(wait_ms).await;
+                                sender = api.location_sender(&order_id);
+                                continue;
+                            }
                             status.set("Tracking disconnected. Tap to resume.".into());
                             sharing.set(false);
                             break;
                         }
+                        reconnects = 0;
                         status.set(format!(
                             "Broadcasting live GPS for #{}.",
                             short_id(&order_id)
@@ -330,6 +374,7 @@ fn RiderGpsBanner(orders: Vec<Order>) -> Element {
                 label {
                     "Active delivery"
                     select {
+                        disabled: sharing(),
                         value: "{selected_id}",
                         onchange: move |e| selected_id.set(e.value()),
                         for o in &orders {
@@ -350,7 +395,7 @@ fn RiderOrderCard(
     onupdated: EventHandler<String>,
 ) -> Element {
     let api = use_context::<Api>();
-    let mut busy = use_signal(|| false);
+    let busy = use_signal(|| false);
     let mut error = use_signal(String::new);
 
     let next_step = match order.status.as_str() {
@@ -378,7 +423,7 @@ fn RiderOrderCard(
                 span { class: "rider-order-code", "#{short_id(&order.id)}" }
                 span { class: status_pill_class(&order.status), "{status_label(&order.status)}" }
             }
-            h3 { class: "rider-card-addr", "{order.address}" }
+            h3 { class: "rider-card-addr", "{suki_shared::addresses::display_address_text(&order.address)}" }
 
             if order.status != "canceled" {
                 div { class: "rider-mini-steps", aria_label: "Order progress",
@@ -432,15 +477,15 @@ fn RiderOrderCard(
                         class: "primary",
                         disabled: busy(),
                         onclick: move |_| {
-                            if busy() {
+                            let Some(lease) = BusyLease::try_enter(busy) else {
                                 return;
-                            }
+                            };
                             let api = api.clone();
                             let id = order_id.clone();
                             let next = next_status.to_string();
-                            busy.set(true);
                             error.set(String::new());
                             spawn(async move {
+                                let _lease = lease;
                                 let res = api
                                     .send::<serde_json::Value, _>(
                                         Method::PATCH,
@@ -448,22 +493,30 @@ fn RiderOrderCard(
                                         &Status { status: next.clone() },
                                     )
                                     .await;
-                                busy.set(false);
                                 match res {
                                     Ok(_) => onupdated.call(format!(
                                         "Order #{} updated to {}.",
                                         short_id(&id),
                                         status_label(&next)
                                     )),
-                                    Err(e) => error.set(e.to_string()),
+                                    Err(e) => {
+                                        if matches!(e.kind, FailureKind::Conflict) {
+                                            onupdated.call(format!(
+                                                "Order #{} changed on the server; queue refreshed.",
+                                                short_id(&id)
+                                            ));
+                                        }
+                                        error.set(user_error_hint(&e).to_owned());
+                                    }
                                 }
                             });
                         },
-                        "{label}"
+                        if busy() { "Updating…" } else { "{label}" }
                     }
                 }
                 button {
                     class: "rider-open-btn",
+                    disabled: busy(),
                     onclick: move |_| onopen.call(open_id.clone()),
                     "Open workspace"
                 }
