@@ -213,6 +213,7 @@ sudo chown -R suki:suki /var/lib/suki
 | `DATA_ENCRYPTION_KEY` | ✅ | — | Separate 64-char hex key for MariaDB protected fields |
 | `SESSION_SIGNING_KEY` | ✅ | — | Separate 64-char hex key for access JWTs |
 | `BIND_ADDR` | No | `127.0.0.1:8080` | `127.0.0.1:8080` (proxied by Nginx) |
+| `ALLOW_NON_LOOPBACK_BIND` | No | `false` | Omit/`false` on single-host Nginx; `true` only for isolated Docker/Render containers behind external ingress |
 | `APP_ORIGIN` | No | `http://localhost:8080` | `https://your-domain.example` (exact, no trailing slash) |
 | `COOKIE_SECURE` | No | `true` | `true` |
 | `GOOGLE_MAPS_API_KEY` | Required for checkout | `""` (checkout disabled) | Restricted server Routes API key |
@@ -292,6 +293,9 @@ sudo systemctl status suki-api
 ```bash
 # Should return {"status":"ok"}
 curl --fail http://127.0.0.1:8080/api/health
+
+# Confirm suki-api is bound strictly to loopback (127.0.0.1:8080), not 0.0.0.0
+ss -H -ltn "sport = :8080"
 ```
 
 The binary applies all pending migrations before it begins accepting connections, so the first startup may take a few seconds.
@@ -301,6 +305,29 @@ The binary applies all pending migrations before it begins accepting connections
 ```bash
 sudo journalctl -u suki-api -f
 ```
+
+### 6.4 Container & PaaS Deployment (Docker / Render)
+
+`suki-api` defaults to `127.0.0.1:8080` and refuses to bind non-loopback addresses (`0.0.0.0` or `[::]`) unless `ALLOW_NON_LOOPBACK_BIND=true` is explicitly configured. This prevents an omitted or misconfigured environment variable from bypassing Nginx TLS termination and rate limits on single-host servers.
+
+When deploying the container image on a container bridge network or managed PaaS (such as Render) where an external proxy connects across the container network:
+
+1. **Set the listener and opt-in explicitly:**
+   - **Docker behind host-local Nginx:** keep host port publishing on loopback (`-p 127.0.0.1:8080:8080`) or attach only to an internal Docker network shared with Nginx, and set:
+     ```env
+     BIND_ADDR=0.0.0.0:8080
+     ALLOW_NON_LOOPBACK_BIND=true
+     TRUSTED_PROXY_IPS=<exact-nginx-container-or-bridge-ip>
+     ```
+   - **Render / managed PaaS web service:** Render routes HTTPS edge traffic to the container over its internal network on the service port (or `PORT`). Configure the environment explicitly:
+     ```env
+     BIND_ADDR=0.0.0.0:8080
+     ALLOW_NON_LOOPBACK_BIND=true
+     PORT=8080
+     TRUSTED_PROXY_IPS=<exact-platform-ingress-proxy-ips>
+     ```
+     Ensure the service is reachable only through the platform's HTTPS ingress and never expose the raw `8080` container port directly to the public internet.
+2. **Verify no ingress bypass after deploy:** run `crates/suki-backend/scripts/check-ingress-exposure.sh --https-url https://your-domain.example` (or GitHub Actions **Post-deployment smoke checks**) to confirm plain HTTP and direct `:8080` access cannot reach `/api/health`.
 
 ---
 
@@ -770,14 +797,17 @@ Then restore your pre-upgrade backup to a fresh database, verify it, and run the
 
 ## 15. Health Monitoring & Alerting
 
-### 15.1 Health Endpoint
+### 15.1 Health & Ingress Exposure Checks
 
 ```bash
 # Returns {"status":"ok"} when the API and DB connection are healthy
 curl --fail https://your-domain.example/api/health
+
+# Confirm HTTPS works while plain HTTP and direct :8080 do not expose the API
+./crates/suki-backend/scripts/check-ingress-exposure.sh --https-url https://your-domain.example
 ```
 
-Set up an external uptime monitor (UptimeRobot, Pingdom, Grafana Cloud) to poll `/api/health` every minute and alert on failure.
+On the single-host server, also run `./crates/suki-backend/scripts/check-ingress-exposure.sh --local` to confirm `:8080` is bound strictly to loopback. Set up an external uptime monitor (UptimeRobot, Pingdom, Grafana Cloud) to poll `/api/health` every minute and alert on failure.
 
 ### 15.2 systemd Process Monitoring
 
@@ -819,6 +849,8 @@ Work through every item before accepting real orders or customer data.
 - [ ] Bootstrap admin credentials **removed** from `.env` after first start
 
 ### TLS & Ingress
+- [ ] `BIND_ADDR` is `127.0.0.1:8080` (or `0.0.0.0:8080` with `ALLOW_NON_LOOPBACK_BIND=true` only inside an isolated container/PaaS network)
+- [ ] `crates/suki-backend/scripts/check-ingress-exposure.sh` (or **Post-deployment smoke checks**) confirms direct `:8080` and plain HTTP cannot bypass TLS ingress and rate limits
 - [ ] Valid TLS certificate installed and auto-renewing (Certbot timer enabled)
 - [ ] Nginx passes `Origin` header through unchanged
 - [ ] WebSocket proxy (`Upgrade`/`Connection` headers) tested end-to-end

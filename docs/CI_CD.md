@@ -30,7 +30,7 @@ The backend image runs as UID/GID 65532. Mounted files must be readable by that 
 
 The repository currently documents the API's operational requirements but does not define a deployment host, deployment credentials, a compose/manifest file, or a target environment. Therefore this repository does not perform an automatic production deployment. Do not add a guessed SSH/Docker deployment command: it could stop the wrong service or deploy without the required database, integrity, encryption, session and Maps secrets.
 
-After an operator deploys to an HTTPS environment, run **Post-deployment smoke checks** with the API base URL. It checks `/api/health`, which includes database readiness. A failed check is a failed deployment verification and requires investigation/rollback; it must not be marked successful.
+After an operator deploys to an HTTPS environment, run **Post-deployment smoke checks** with the API base URL. It checks `/api/health` (including database readiness) and verifies plain HTTP and the direct backend port (`direct_port`, default `8080`) are not reachable outside the TLS ingress path. A failed check is a failed deployment verification and requires investigation/rollback; it must not be marked successful.
 
 Before adding automated staging/production deployment, define:
 - hosting provider and deployment target;
