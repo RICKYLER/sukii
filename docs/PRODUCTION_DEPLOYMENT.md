@@ -494,7 +494,9 @@ curl -X PUT https://your-domain.example/api/settings \
 ```
 
 > [!NOTE]
-> `gcash_qr_url` must be a local `/images/` path pointing to an image you have uploaded to `SUKI_MEDIA_DIR`. The weighted delivery quote formula uses a **fixed** rate (₱85 minimum, ₱7/km, ₱5/kg) from Bankerohan — these cannot be changed via settings; they are compiled constants in `suki-shared`.
+> - `gcash_qr_url` must be a local `/images/` path pointing to an image you have uploaded to `SUKI_MEDIA_DIR`.
+> - **Active vs. legacy settings:** `minimum_centavos` (default `45000` = `₱450.00`, goods-only excluding delivery), `south`/`north`/`west`/`east`, `max_distance_meters` (default `30000` m), `gcash_qr_url`, and `chat_retention_days` apply to all new orders. By contrast, `base_fee_centavos` (`6000` = `₱60.00`), `per_km_centavos` (`350` = `₱3.50`/km), `pickup_lat`, and `pickup_lng` are **legacy-only** fields used only when `SUKI_ALLOW_LEGACY_QUOTES=true` (`POST /api/delivery/quote`).
+> - Current weighted quotes (`POST /api/quotes/delivery`) always originate at Bankerohan Market (`7.0644, 125.6027`) with compiled constants (`max(₱85.00 floor, ₱7.00/km + ₱5.00/kg)` and no separate service fee). See [DELIVERY_AND_PRICING.md](./DELIVERY_AND_PRICING.md) for rounding, weight bounds, and tested worked examples.
 
 ---
 

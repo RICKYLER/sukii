@@ -55,7 +55,8 @@ All paths begin `/api`. Authenticated calls use `suki_session`; mutations requir
 | GET | `/vendor/items` | Vendor's paid active order item lines |
 | PUT | `/vendor/items/{id}` | Owning vendor `{available_quantity_milli}` |
 | GET, PUT | `/settings` | Public read; admin update complete settings object from GET |
-| POST | `/delivery/quote` | Customer `{address,lat,lng}`; Google driving distance; ten-minute quote |
+| POST | `/quotes/delivery` | Customer `{address,lat,lng,weight_grams}`; Bankerohan driving distance + cart weight; ten-minute quote |
+| POST | `/delivery/quote` | **[Legacy — disabled unless `SUKI_ALLOW_LEGACY_QUOTES=true`]** Customer `{address,lat,lng}`; returns `410 Gone` by default |
 | GET, POST | `/orders` | Authorized list; customer checkout `{quote_id,idempotency_key,items:[{product_id,quantity_milli,expected_price_centavos}]}` |
 | GET | `/orders/{id}` | Order, immutable items, payments, refunds, adjustments, substitutions and status history |
 | PUT | `/orders/{id}/assign` | Admin `{courier_id}` for paid active orders |
@@ -86,7 +87,7 @@ Principal flow: `awaiting_payment → payment_verification → paid → shopping
 
 ## Google Maps and GCash
 
-Configure a restricted server `GOOGLE_MAPS_API_KEY` with Google Routes `directions/v2:computeRoutes`. The API sends driving origin/destination coordinates and requests `routes.distanceMeters`. It validates coordinate ranges, configured bounding-box coverage and maximum road distance. The default origin is Bankerohan. Administrators must review the origin and coverage against actual operations before launch.
+Configure a restricted server `GOOGLE_MAPS_API_KEY` with Google Routes `directions/v2:computeRoutes`. The API sends driving origin/destination coordinates and requests `routes.distanceMeters`. It validates coordinate ranges, configured bounding-box coverage (`south=6.9, north=7.3, west=125.3, east=125.75` by default), and maximum road distance (`max_distance_meters`, default `30,000` m). Weighted quotes (`POST /api/quotes/delivery`) always originate at **Bankerohan Market** (`7.0644, 125.6027`), whereas `settings.pickup_lat`, `settings.pickup_lng`, `base_fee_centavos`, and `per_km_centavos` are legacy-only fields ignored unless `SUKI_ALLOW_LEGACY_QUOTES=true`. Administrators must still review `minimum_centavos`, coverage bounds, and `max_distance_meters` before launch.
 
 
 
@@ -97,13 +98,13 @@ Marketplace endpoints (prefix `/api`):
 | POST, PUT | `/vendor/goods`, `/vendor/goods/{id}` | Create or edit an owned product. Send multipart `product` JSON plus a JPEG or PNG `photo` (optional when editing). |
 | PATCH | `/vendor/goods/{id}/price`, `/vendor/goods/{id}/availability` | Update only `price_centavos` or `available`, respectively. |
 | GET, PUT | `/vendor/payment-profile` | Read or change the signed-in vendor's `gcash_number`. |
-| POST | `/quotes/delivery` | Quote using `address`, `lat`, `lng`, and `weight_grams`. |
+| POST | `/quotes/delivery` | Customer `{address,lat,lng,weight_grams}`; weight-based Bankerohan quote (`1 g–100 kg`) |
 | GET | `/orders/{id}/chat/ws` | Customer, order vendor, and assigned rider receive committed chat events. Use the existing messages path to post and catch up. |
 | POST | `/orders/{id}/cash-collection` | Assigned rider attests to the exact reconciled amount collected at handoff. |
 | POST | `/orders/{id}/vendor-settlement` | Assigned rider records the receipt or confirms the vendor received the direct transfer. |
 | GET | `/admin/payments/pending` | List references awaiting manual verification. |
 
-The new quote uses `max(8500, round((700 × meters + 500 × grams) / 1000))`. Customer checkout supplies `payment_method` (`gcash` or `cash_on_delivery`). Prices and weight are verified again before the order is placed. The legacy quote endpoint is disabled by default; `SUKI_ALLOW_LEGACY_QUOTES=true` temporarily enables it for older deployments. Existing orders use their snapshotted amounts and payment rules.
+The canonical quote (`POST /api/quotes/delivery`) uses `max(8500, (700 × meters + 500 × grams + 500) / 1000)` (`₱85.00` floor applied *after* summing `₱7.00/km` + `₱5.00/kg` with single half-up integer rounding), cart weight `1 g–100 kg` (unit weight `1 g–50 kg`, line weight rounded up to whole grams), a goods-only minimum (`settings.minimum_centavos`, default `45,000` = `₱450.00`), and **no separate service fee**. Customer checkout supplies `payment_method` (`gcash` or `cash_on_delivery`). Prices, availability, single-stall ownership, and total weight are verified again before the order is placed. The legacy quote endpoint (`POST /api/delivery/quote`, defaulting to `₱60.00` base + `₱3.50/km`, GCash-only) is disabled by default (`410 Gone`); `SUKI_ALLOW_LEGACY_QUOTES=true` temporarily enables it for older deployments. Existing orders keep their snapshotted amounts and payment rules. See [Delivery and pricing](../../docs/DELIVERY_AND_PRICING.md) for bounds and worked examples.
 
 
 

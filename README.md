@@ -9,7 +9,7 @@ Suki is a Davao City market shopping app. Its Dioxus UI builds for Android and i
 | [suki-shared](crates/suki-shared) | API models, events and exact centavo calculations |
 | [suki-landing](landing) | Pure Rust web landing page & storefront (Axum 0.8) |
 
-See [Setup](docs/SETUP.md) for development and native builds, [API and operations](crates/suki-backend/README.md) for endpoints and backup procedures, and [Security Requirements](docs/SECURITY_REQUIREMENTS.md) for Suki's confidentiality, integrity, and availability acceptance criteria.
+See [Setup](docs/SETUP.md) for development and native builds, [Delivery and Pricing](docs/DELIVERY_AND_PRICING.md) for the canonical fee formula, goods minimum, and worked examples, [API and operations](crates/suki-backend/README.md) for endpoints and backup procedures, and [Security Requirements](docs/SECURITY_REQUIREMENTS.md) for Suki's confidentiality, integrity, and availability acceptance criteria.
 
 ## Release security and image provenance
 
