@@ -639,11 +639,7 @@ pub async fn purchase(
     .fetch_optional(&mut *tx)
     .await?;
     let available = available.ok_or(ApiError::bad("Item not found"))?.0;
-    validate_vendor_quantity(
-        o.vendor_id.is_some(),
-        available,
-        v.actual_quantity_milli,
-    )?;
+    validate_vendor_quantity(o.vendor_id.is_some(), available, v.actual_quantity_milli)?;
     let proposed:Option<(i64,i64,String)>=sqlx::query_as("SELECT quantity_milli,unit_price_centavos,status FROM substitutions WHERE item_id=? ORDER BY id DESC LIMIT 1").bind(&iid).fetch_optional(&mut *tx).await?;
     if let Some((qty, price, status)) = proposed
         && (status == "pending"
