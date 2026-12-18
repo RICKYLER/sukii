@@ -50,10 +50,31 @@ pub async fn confirm(
 ) -> Result<Json<Acknowledged>> {
     u.require(&["vendor"])?;
     let mut tx = s.db.begin().await?;
-    let row:Option<(String,i64,String,String)>=sqlx::query_as("SELECT i.vendor_id,i.quantity_milli,o.status,o.id FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.id=? FOR UPDATE").bind(&iid).fetch_optional(&mut *tx).await?;
-    let (vendor, quantity, status, order_id) = row.ok_or(ApiError::forbidden())?;
+    let order_id: Option<String> =
+        sqlx::query_scalar("SELECT order_id FROM order_items WHERE id=?")
+            .bind(&iid)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let order_id = order_id.ok_or(ApiError::forbidden())?;
+    sqlx::query("SELECT id FROM orders WHERE id=? FOR UPDATE")
+        .bind(&order_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let row: Option<(String, i64, String, Option<i64>)> = sqlx::query_as(
+        "SELECT vendor_id,quantity_milli,status,actual_cost_centavos FROM order_items WHERE id=? AND order_id=? FOR UPDATE",
+    )
+    .bind(&iid)
+    .bind(&order_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (vendor, quantity, status, actual_cost) = row.ok_or(ApiError::forbidden())?;
     if vendor != u.id {
         return Err(ApiError::forbidden());
+    }
+    if actual_cost.is_some() {
+        return Err(ApiError::conflict(
+            "Vendor availability cannot change after the purchase is recorded",
+        ));
     }
     if !["confirmed", "paid", "shopping", "price_adjustment"].contains(&status.as_str())
         || v.available_quantity_milli < 0
