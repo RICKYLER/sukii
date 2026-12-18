@@ -2,7 +2,7 @@
 
 ## API and MariaDB
 
-Install Rust through [rustup](https://rustup.rs/). Use MariaDB 11.8 LTS. Create UTF-8 databases and a private local user:
+Install Rust through [rustup](https://rustup.rs/); the root `rust-toolchain.toml` pins **Rust 1.99.1** automatically (`rustup show`). Use MariaDB 11.8 LTS. Create UTF-8 databases and a private local user:
 
 ```sql
 CREATE DATABASE suki CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
