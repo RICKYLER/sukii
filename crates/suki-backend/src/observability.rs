@@ -423,7 +423,7 @@ impl Histogram {
 
 #[derive(Default)]
 struct RouteStats {
-    status_classes: [AtomicU64; 4], // 2xx, 3xx, 4xx, 5xx
+    status_classes: [AtomicU64; 5], // 1xx, 2xx, 3xx, 4xx, 5xx
     errors: [AtomicU64; 8],
     duration: Histogram,
 }
@@ -484,10 +484,11 @@ impl Telemetry {
     ) {
         let stats = self.route_stats(method, route);
         let class_idx = match status.as_u16() {
-            200..=299 => 0,
-            300..=399 => 1,
-            400..=499 => 2,
-            _ => 3,
+            100..=199 => 0,
+            200..=299 => 1,
+            300..=399 => 2,
+            400..=499 => 3,
+            _ => 4,
         };
         stats.status_classes[class_idx].fetch_add(1, Ordering::Relaxed);
         stats.duration.observe(duration);
@@ -557,7 +558,7 @@ impl Telemetry {
             .unwrap_or_default();
 
         for ((method, route), stats) in &routes_snapshot {
-            for (idx, class) in ["2xx", "3xx", "4xx", "5xx"].iter().enumerate() {
+            for (idx, class) in ["1xx", "2xx", "3xx", "4xx", "5xx"].iter().enumerate() {
                 let val = stats.status_classes[idx].load(Ordering::Relaxed);
                 if val > 0 {
                     let _ = writeln!(
@@ -762,11 +763,11 @@ impl Telemetry {
         let mut total_4xx = 0_u64;
         if let Ok(guard) = self.routes.read() {
             for stats in guard.values() {
-                total_requests += (0..4)
+                total_requests += (0..5)
                     .map(|idx| stats.status_classes[idx].load(Ordering::Relaxed))
                     .sum::<u64>();
-                total_4xx += stats.status_classes[2].load(Ordering::Relaxed);
-                total_5xx += stats.status_classes[3].load(Ordering::Relaxed);
+                total_4xx += stats.status_classes[3].load(Ordering::Relaxed);
+                total_5xx += stats.status_classes[4].load(Ordering::Relaxed);
             }
         }
         let pool = db.map(|pool| {
@@ -778,6 +779,56 @@ impl Telemetry {
                 "max": pool.options().get_max_connections(),
             })
         });
+        let db_errors: BTreeMap<&'static str, u64> = DbOp::ALL
+            .iter()
+            .filter_map(|op| {
+                let count = self.db_errors[op.index()].load(Ordering::Relaxed);
+                (count > 0).then_some((op.as_str(), count))
+            })
+            .collect();
+        let order_ops: BTreeMap<&'static str, BTreeMap<&'static str, u64>> = OrderOp::ALL
+            .iter()
+            .filter_map(|op| {
+                let outcomes: BTreeMap<&'static str, u64> = OpOutcome::ALL
+                    .iter()
+                    .filter_map(|outcome| {
+                        let count =
+                            self.order_ops[op.index()][outcome.index()].load(Ordering::Relaxed);
+                        (count > 0).then_some((outcome.as_str(), count))
+                    })
+                    .collect();
+                (!outcomes.is_empty()).then_some((op.as_str(), outcomes))
+            })
+            .collect();
+        let external_calls: BTreeMap<&'static str, BTreeMap<&'static str, u64>> =
+            ExternalProvider::ALL
+                .iter()
+                .filter_map(|provider| {
+                    let outcomes: BTreeMap<&'static str, u64> = ExternalOutcome::ALL
+                        .iter()
+                        .filter_map(|outcome| {
+                            let count = self.external_calls[provider.index()][outcome.index()]
+                                .load(Ordering::Relaxed);
+                            (count > 0).then_some((outcome.as_str(), count))
+                        })
+                        .collect();
+                    (!outcomes.is_empty()).then_some((provider.as_str(), outcomes))
+                })
+                .collect();
+        let worker_runs: BTreeMap<&'static str, BTreeMap<&'static str, u64>> = WorkerJob::ALL
+            .iter()
+            .filter_map(|job| {
+                let outcomes: BTreeMap<&'static str, u64> = WorkerOutcome::ALL
+                    .iter()
+                    .filter_map(|outcome| {
+                        let count =
+                            self.worker_runs[job.index()][outcome.index()].load(Ordering::Relaxed);
+                        (count > 0).then_some((outcome.as_str(), count))
+                    })
+                    .collect();
+                (!outcomes.is_empty()).then_some((job.as_str(), outcomes))
+            })
+            .collect();
         json!({
             "http": {
                 "requests_total": total_requests,
@@ -786,6 +837,10 @@ impl Telemetry {
             },
             "db_pool": pool,
             "db_acquire_errors": self.db_acquire_errors.load(Ordering::Relaxed),
+            "db_errors": db_errors,
+            "order_ops": order_ops,
+            "external_calls": external_calls,
+            "worker_runs": worker_runs,
             "ws_active": {
                 "order_chat": self.ws_active[WsChannel::OrderChat.index()].load(Ordering::Relaxed),
                 "tracking": self.ws_active[WsChannel::Tracking.index()].load(Ordering::Relaxed),
@@ -891,6 +946,10 @@ pub async fn http_telemetry(State(s): State<App>, mut req: Request, next: Next) 
         .copied()
         .or_else(|| ErrorCategory::from_status(status));
 
+    if let Some(db_op) = response.extensions().get::<DbOp>().copied() {
+        s.telemetry.record_db_error(db_op);
+    }
+
     s.telemetry
         .record_http(method, &route, status, elapsed, category);
 
@@ -964,6 +1023,19 @@ pub async fn liveness() -> impl IntoResponse {
     (StatusCode::OK, Json(json!({ "status": "ok" })))
 }
 
+/// Verifies media storage availability: writable local dir when local-only, or readable/absent legacy dir when R2 is configured.
+async fn check_media_health(media_dir: &std::path::Path, has_r2: bool) -> bool {
+    if has_r2 {
+        match tokio::fs::read_dir(media_dir).await {
+            Ok(_) => true,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(_) => false,
+        }
+    } else {
+        tokio::fs::create_dir_all(media_dir).await.is_ok()
+    }
+}
+
 /// Service readiness probe: fails closed (`503`) if MariaDB, the rate limiter, or required local media storage cannot serve traffic.
 pub async fn readiness(State(s): State<App>) -> impl IntoResponse {
     let db_start = Instant::now();
@@ -976,11 +1048,7 @@ pub async fn readiness(State(s): State<App>) -> impl IntoResponse {
     s.telemetry.record_db_health(db_start.elapsed(), db_ok);
 
     let limiter_ok = s.rate_limits.is_healthy();
-    let media_ok = if s.r2.is_some() {
-        true
-    } else {
-        tokio::fs::create_dir_all(&s.media_dir).await.is_ok()
-    };
+    let media_ok = check_media_health(&s.media_dir, s.r2.is_some()).await;
 
     let ready = db_ok && limiter_ok && media_ok;
     let status = if ready {
@@ -1535,6 +1603,116 @@ mod tests {
             "suki_external_calls_total{provider=\"google_routes\",outcome=\"timeout\"} 1"
         ));
         assert!(prom.contains("suki_worker_runs_total{job=\"argon2_verify\",outcome=\"ok\"} 1"));
+    }
+
+    #[tokio::test]
+    async fn codex_review_regression_checks() {
+        // 1. 101 Switching Protocols must count in 1xx and never inflate 5xx or errors.
+        let t = Telemetry::new();
+        t.record_http(
+            "GET",
+            "/api/orders/{id}/events",
+            StatusCode::SWITCHING_PROTOCOLS,
+            Duration::from_millis(2),
+            None,
+        );
+        let prom = t.render_prometheus(None);
+        assert!(prom.contains("suki_http_requests_total{method=\"GET\",route=\"/api/orders/{id}/events\",status_class=\"1xx\"} 1"));
+        assert!(!prom.contains("status_class=\"5xx\""));
+        let summary = t.summary_json(None);
+        assert_eq!(summary["http"]["requests_total"], 1);
+        assert_eq!(summary["http"]["errors_5xx"], 0);
+
+        // 2. summary_json includes documented order_ops, external_calls, worker_runs, db_errors, ws_active.
+        t.record_order_op(OrderOp::Checkout, OpOutcome::Ok);
+        t.record_external(
+            ExternalProvider::R2Public,
+            ExternalOutcome::NetworkError,
+            Duration::from_millis(12),
+        );
+        t.record_worker(
+            WorkerJob::ImageSanitize,
+            WorkerOutcome::Failed,
+            Duration::from_millis(8),
+        );
+        t.record_db_error(DbOp::Query);
+        let full_summary = t.summary_json(None);
+        assert_eq!(full_summary["order_ops"]["checkout"]["ok"], 1);
+        assert_eq!(
+            full_summary["external_calls"]["r2_public"]["network_error"],
+            1
+        );
+        assert_eq!(full_summary["worker_runs"]["image_sanitize"]["failed"], 1);
+        assert_eq!(full_summary["db_errors"]["query"], 1);
+        assert!(full_summary.get("ws_active").is_some());
+
+        // 3. SQL query / unique-violation ApiErrors record DbOp metrics via http_telemetry,
+        //    and CORS cross-origin responses expose X-Request-Id.
+        let state = unreachable_app();
+        let app = axum::Router::new()
+            .route(
+                "/test/db-err",
+                axum::routing::get(|| async {
+                    Err::<(), ApiError>(ApiError::from(sqlx::Error::PoolClosed))
+                }),
+            )
+            .route(
+                "/test/unique-err",
+                axum::routing::get(|| async {
+                    Err::<(), ApiError>(ApiError::conflict(
+                        "A record with these details already exists",
+                    ))
+                }),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                http_telemetry,
+            ))
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                crate::safety,
+            ))
+            .with_state(state.clone());
+
+        let resp1 = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/test/db-err")
+                    .header("origin", "http://localhost:3000")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp1.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(
+            resp1
+                .headers()
+                .get("access-control-expose-headers")
+                .and_then(|v| v.to_str().ok()),
+            Some("X-Request-Id")
+        );
+        let resp2 = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/test/unique-err")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp2.status(), StatusCode::CONFLICT);
+        let db_prom = state.telemetry.render_prometheus(None);
+        assert!(db_prom.contains("suki_db_errors_total{op=\"query\"} 1"));
+        assert!(db_prom.contains("suki_db_errors_total{op=\"unique_violation\"} 1"));
+
+        // 4. R2-configured readiness still fails if legacy SUKI_MEDIA_DIR is unreadable/invalid.
+        let file_not_dir = std::env::temp_dir().join(format!("suki-not-dir-{}", crate::id()));
+        std::fs::write(&file_not_dir, b"not a directory").unwrap();
+        assert!(!check_media_health(&file_not_dir, true).await);
+        assert!(check_media_health(&std::env::temp_dir().join("suki-missing-dir-ok"), true).await);
+        let _ = std::fs::remove_file(&file_not_dir);
     }
 
     #[test]

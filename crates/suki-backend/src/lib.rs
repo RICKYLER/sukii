@@ -72,12 +72,25 @@ impl ApiError {
         Self(StatusCode::CONFLICT, s.into())
     }
 }
+const UNIQUE_VIOLATION_MSG: &str = "A record with these details already exists";
+const DB_ERROR_MSG: &str = "Database operation failed";
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let category = observability::ErrorCategory::from_status(self.0);
+        let db_op = if self.0 == StatusCode::CONFLICT && self.1 == UNIQUE_VIOLATION_MSG {
+            Some(observability::DbOp::UniqueViolation)
+        } else if self.0 == StatusCode::INTERNAL_SERVER_ERROR && self.1 == DB_ERROR_MSG {
+            Some(observability::DbOp::Query)
+        } else {
+            None
+        };
         let mut response = (self.0, Json(ErrorResponse { error: self.1 })).into_response();
         if let Some(category) = category {
             response.extensions_mut().insert(category);
+        }
+        if let Some(db_op) = db_op {
+            response.extensions_mut().insert(db_op);
         }
         response
     }
@@ -87,13 +100,10 @@ impl From<sqlx::Error> for ApiError {
         if let sqlx::Error::Database(ref d) = e
             && d.is_unique_violation()
         {
-            return Self::conflict("A record with these details already exists");
+            return Self::conflict(UNIQUE_VIOLATION_MSG);
         }
         tracing::error!(error = %observability::redact_sensitive(&e.to_string()), "database operation failed");
-        Self(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Database operation failed".into(),
-        )
+        Self(StatusCode::INTERNAL_SERVER_ERROR, DB_ERROR_MSG.into())
     }
 }
 pub fn now() -> i64 {
@@ -222,6 +232,10 @@ async fn safety(
         response
             .headers_mut()
             .insert("access-control-allow-credentials", "true".parse().unwrap());
+        response.headers_mut().insert(
+            "access-control-expose-headers",
+            "X-Request-Id".parse().unwrap(),
+        );
     }
     response
 }
