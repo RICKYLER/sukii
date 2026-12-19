@@ -120,6 +120,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES, TR
       CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE
   ON suki.* TO 'suki_migrator'@'127.0.0.1';
 
+-- Dedicated maintenance user for the scheduled prune job (EXECUTE only on prune_expired_records)
+CREATE USER 'suki_maintenance'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME_MAINTENANCE';
+GRANT EXECUTE ON PROCEDURE suki.prune_expired_records TO 'suki_maintenance'@'127.0.0.1';
+
 -- Separate test database (for integration tests only — not needed on a production-only server)
 -- CREATE DATABASE suki_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 -- GRANT ALL PRIVILEGES ON suki_test.* TO 'suki_migrator'@'127.0.0.1';
@@ -629,9 +633,19 @@ location = { precision = "fine", description = "Share your location with the cus
 sudo cp /path/to/suki/crates/suki-backend/scripts/prune.sql /etc/suki/prune.sql
 ```
 
-Create a daily cron entry for the `suki` user (or a dedicated maintenance DB user):
+Create a dedicated maintenance defaults file (for the `suki_maintenance` account with `EXECUTE ON PROCEDURE suki.prune_expired_records`, never the DML-only `suki` runtime user or `suki_migrator`) and schedule the daily cron entry:
 
 ```bash
+sudo install -d -o suki -g suki -m 700 /etc/suki
+sudo tee /etc/suki/.mariadb-maintenance.cnf > /dev/null << 'EOF'
+[client]
+user=suki_maintenance
+password=CHANGE_ME_MAINTENANCE
+host=127.0.0.1
+EOF
+sudo chown suki:suki /etc/suki/.mariadb-maintenance.cnf
+sudo chmod 600 /etc/suki/.mariadb-maintenance.cnf
+
 sudo tee /etc/cron.d/suki-prune > /dev/null << 'EOF'
 # Daily prune at 02:00 — run AFTER nightly backup
 0 2 * * * suki mariadb --defaults-file=/etc/suki/.mariadb-maintenance.cnf suki < /etc/suki/prune.sql

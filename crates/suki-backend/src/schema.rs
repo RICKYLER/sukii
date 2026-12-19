@@ -1,12 +1,13 @@
 use sqlx::MySqlPool;
 use sqlx::migrate::Migrator;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Embedded SQLx migrator compiled from `crates/suki-backend/migrations`.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// Expected minimum grants for the API runtime database identity.
 pub const ALLOWED_RUNTIME_PRIVILEGES: &[&str] = &["USAGE", "SELECT", "INSERT", "UPDATE", "DELETE"];
+pub const REQUIRED_RUNTIME_DML_PRIVILEGES: &[&str] = &["SELECT", "INSERT", "UPDATE", "DELETE"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppliedMigrationRow {
@@ -32,6 +33,21 @@ pub fn verify_applied_rows(
         .iter()
         .map(|row| (row.version, row.checksum.as_slice()))
         .collect();
+
+    let expected_versions: HashSet<i64> = expected
+        .iter()
+        .filter(|m| !m.migration_type.is_down_migration())
+        .map(|m| m.version)
+        .collect();
+
+    for row in applied {
+        if !expected_versions.contains(&row.version) {
+            return Err(format!(
+                "Applied database migration version {} is not known to this suki-api binary; deploy the matching suki-api release for this schema",
+                row.version
+            ));
+        }
+    }
 
     for migration in expected
         .iter()
@@ -99,7 +115,7 @@ pub fn validate_runtime_grant_lines(grants: &[String]) -> Result<(), String> {
         return Err("SHOW GRANTS FOR CURRENT_USER() returned no grant rows".into());
     }
 
-    let mut has_dml_grant = false;
+    let mut dml_by_target: HashMap<String, HashSet<String>> = HashMap::new();
 
     for raw in grants {
         let upper = raw.trim().to_ascii_uppercase();
@@ -133,13 +149,24 @@ pub fn validate_runtime_grant_lines(grants: &[String]) -> Result<(), String> {
                         "Runtime database identity must not hold global '{privilege}' on *.*: {raw}"
                     ));
                 }
-                has_dml_grant = true;
+                dml_by_target
+                    .entry(target_scope.to_owned())
+                    .or_default()
+                    .insert(privilege.to_owned());
             }
         }
     }
 
-    if !has_dml_grant {
-        return Err("Runtime database identity is missing schema DML grants".into());
+    let has_complete_dml_schema = dml_by_target.values().any(|privs| {
+        REQUIRED_RUNTIME_DML_PRIVILEGES
+            .iter()
+            .all(|required| privs.contains(*required))
+    });
+    if !has_complete_dml_schema {
+        return Err(
+            "Runtime database identity must hold all of SELECT, INSERT, UPDATE, and DELETE on the application schema"
+                .into(),
+        );
     }
 
     Ok(())
@@ -272,6 +299,18 @@ mod tests {
     }
 
     #[test]
+    fn verify_applied_rows_rejects_unknown_newer_migration() {
+        let mut rows = expected_applied();
+        rows.push(AppliedMigrationRow {
+            version: 999999,
+            checksum: vec![1, 2, 3],
+            success: true,
+        });
+        let err = verify_applied_rows(&rows, &MIGRATOR).unwrap_err();
+        assert!(err.contains("not known to this suki-api binary"));
+    }
+
+    #[test]
     fn runtime_grants_accept_dml_only_and_reject_broad_or_ddl_grants() {
         let valid = vec![
             "GRANT USAGE ON *.* TO `suki`@`127.0.0.1` IDENTIFIED BY PASSWORD '*ABC'".into(),
@@ -281,6 +320,8 @@ mod tests {
 
         for bad in [
             "GRANT ALL PRIVILEGES ON `suki`.* TO `suki`@`127.0.0.1`",
+            "GRANT SELECT ON `suki`.* TO `suki`@`127.0.0.1`",
+            "GRANT SELECT, INSERT, UPDATE ON `suki`.* TO `suki`@`127.0.0.1`",
             "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER ON `suki`.* TO `suki`@`127.0.0.1`",
             "GRANT SELECT, TRIGGER ON `suki`.* TO `suki`@`127.0.0.1`",
             "GRANT SELECT ON *.* TO `suki`@`127.0.0.1`",

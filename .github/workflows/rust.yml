@@ -37,6 +37,7 @@ jobs:
         image: mariadb:11.8
         env:
           MARIADB_ROOT_PASSWORD: runner-root
+          MARIADB_ROOT_HOST: '%'
           MARIADB_DATABASE: suki_test
           MARIADB_USER: suki
           MARIADB_PASSWORD: runner-test

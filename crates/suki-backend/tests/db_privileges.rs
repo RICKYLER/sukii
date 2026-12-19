@@ -8,6 +8,7 @@ use uuid::Uuid;
 async fn run_test_body(
     mig_url: &str,
     app_url: &str,
+    maint_url: &str,
     customer_id: &str,
     order_id: &str,
 ) -> Result<(), String> {
@@ -93,6 +94,24 @@ async fn run_test_body(
         .await
         .map_err(|e| format!("delete delivery_locations: {e}"))?;
 
+    // Verify the maintenance account can execute `prune_expired_records()` while the runtime account cannot.
+    let maint_pool = MySqlPoolOptions::new()
+        .max_connections(2)
+        .connect(maint_url)
+        .await
+        .map_err(|e| format!("connect maint_pool: {e}"))?;
+    assert!(
+        sqlx::query("CALL prune_expired_records()")
+            .execute(&app_pool)
+            .await
+            .is_err(),
+        "runtime DML-only user must not hold EXECUTE on prune_expired_records"
+    );
+    sqlx::query("CALL prune_expired_records()")
+        .execute(&maint_pool)
+        .await
+        .map_err(|e| format!("maintenance CALL prune_expired_records: {e}"))?;
+
     // Verify the over-privileged migration identity is rejected by `--verify-runtime`.
     assert!(
         verify_runtime_least_privilege(&mig_pool).await.is_err(),
@@ -127,8 +146,10 @@ async fn runtime_identity_is_dml_only_and_migrator_runs_all_migrations() {
     let db_name = format!("suki_priv_{suffix}_test");
     let mig_user = format!("suki_mig_{suffix}");
     let app_user = format!("suki_app_{suffix}");
+    let maint_user = format!("suki_mnt_{suffix}");
     let mig_pass = Uuid::new_v4().simple().to_string();
     let app_pass = Uuid::new_v4().simple().to_string();
+    let maint_pass = Uuid::new_v4().simple().to_string();
 
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE DATABASE `{db_name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
@@ -163,12 +184,26 @@ async fn runtime_identity_is_dml_only_and_migrator_runs_all_migrations() {
     .await
     .expect("grant runtime DML-only privileges");
 
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE USER '{maint_user}'@'%' IDENTIFIED BY '{maint_pass}'"
+    )))
+    .execute(&admin_pool)
+    .await
+    .expect("create disposable maintenance user");
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "GRANT EXECUTE ON PROCEDURE `{db_name}`.prune_expired_records TO '{maint_user}'@'%'"
+    )))
+    .execute(&admin_pool)
+    .await
+    .expect("grant maintenance procedure execute privilege");
+
     let mig_url = format!("mysql://{mig_user}:{mig_pass}@{host}:{port}/{db_name}");
     let app_url = format!("mysql://{app_user}:{app_pass}@{host}:{port}/{db_name}");
+    let maint_url = format!("mysql://{maint_user}:{maint_pass}@{host}:{port}/{db_name}");
     let customer_id = Uuid::new_v4().to_string();
     let order_id = Uuid::new_v4().to_string();
 
-    let result = run_test_body(&mig_url, &app_url, &customer_id, &order_id).await;
+    let result = run_test_body(&mig_url, &app_url, &maint_url, &customer_id, &order_id).await;
 
     let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DROP DATABASE IF EXISTS `{db_name}`"
@@ -182,6 +217,11 @@ async fn runtime_identity_is_dml_only_and_migrator_runs_all_migrations() {
     .await;
     let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DROP USER IF EXISTS '{app_user}'@'%'"
+    )))
+    .execute(&admin_pool)
+    .await;
+    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DROP USER IF EXISTS '{maint_user}'@'%'"
     )))
     .execute(&admin_pool)
     .await;
