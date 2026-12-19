@@ -5,21 +5,26 @@ use suki_api::protected::FieldCipher;
 use suki_api::schema::{MIGRATOR, verify_migrations_applied, verify_runtime_least_privilege};
 use uuid::Uuid;
 
-async fn run_test_body(
-    mig_url: &str,
-    app_url: &str,
-    maint_url: &str,
-    customer_id: &str,
-    order_id: &str,
-) -> Result<(), String> {
+struct PrivilegeTestContext<'a> {
+    admin_pool: &'a sqlx::MySqlPool,
+    db_name: &'a str,
+    maint_user: &'a str,
+    mig_url: &'a str,
+    app_url: &'a str,
+    maint_url: &'a str,
+    customer_id: &'a str,
+    order_id: &'a str,
+}
+
+async fn run_test_body(ctx: &PrivilegeTestContext<'_>) -> Result<(), String> {
     let app_pool = MySqlPoolOptions::new()
         .max_connections(4)
-        .connect(app_url)
+        .connect(ctx.app_url)
         .await
         .map_err(|e| format!("connect app_pool: {e}"))?;
     let mig_pool = MySqlPoolOptions::new()
         .max_connections(4)
-        .connect(mig_url)
+        .connect(ctx.mig_url)
         .await
         .map_err(|e| format!("connect mig_pool: {e}"))?;
 
@@ -34,6 +39,15 @@ async fn run_test_body(
         .run(&mig_pool)
         .await
         .map_err(|e| format!("run migrations as migrator: {e}"))?;
+
+    // MariaDB requires stored procedures to exist before granting procedure-level EXECUTE.
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "GRANT EXECUTE ON PROCEDURE `{}`.prune_expired_records TO '{}'@'%'",
+        ctx.db_name, ctx.maint_user
+    )))
+    .execute(ctx.admin_pool)
+    .await
+    .map_err(|e| format!("grant maintenance procedure execute privilege: {e}"))?;
 
     // Now the DML-only runtime identity passes read-only migration verification,
     // key-validation backfill, bootstrap, and negative DDL/trigger checks.
@@ -56,7 +70,7 @@ async fn run_test_body(
         "INSERT INTO users(id, name, email, phone, password_hash, role, status, created_at) \
          VALUES (?, 'Priv Test', 'priv@test.local', '+639170000000', 'hash', 'customer', 'active', 1700000000)",
     )
-    .bind(customer_id)
+    .bind(ctx.customer_id)
     .execute(&app_pool)
     .await
     .map_err(|e| format!("insert user: {e}"))?;
@@ -72,8 +86,8 @@ async fn run_test_body(
             created_at, updated_at, delivery_address_encrypted, total_amount_centavos_encrypted\
          ) VALUES (?, ?, 'awaiting_payment', 'awaiting_payment', 1200, 6000, 45000, 45000, 'priv-idem-1', 'reqhash', 1700000000, 1700000000, ?, ?)",
     )
-    .bind(order_id)
-    .bind(customer_id)
+    .bind(ctx.order_id)
+    .bind(ctx.customer_id)
     .bind(sealed_address)
     .bind(sealed_total)
     .execute(&app_pool)
@@ -82,14 +96,14 @@ async fn run_test_body(
 
     let integrity_rows: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM order_integrity WHERE order_id = ?")
-            .bind(order_id)
+            .bind(ctx.order_id)
             .fetch_one(&app_pool)
             .await
             .map_err(|e| format!("select order_integrity: {e}"))?;
     assert_eq!(integrity_rows, 1);
 
     sqlx::query("DELETE FROM delivery_locations WHERE order_id = ?")
-        .bind(order_id)
+        .bind(ctx.order_id)
         .execute(&app_pool)
         .await
         .map_err(|e| format!("delete delivery_locations: {e}"))?;
@@ -97,7 +111,7 @@ async fn run_test_body(
     // Verify the maintenance account can execute `prune_expired_records()` while the runtime account cannot.
     let maint_pool = MySqlPoolOptions::new()
         .max_connections(2)
-        .connect(maint_url)
+        .connect(ctx.maint_url)
         .await
         .map_err(|e| format!("connect maint_pool: {e}"))?;
     assert!(
@@ -190,12 +204,6 @@ async fn runtime_identity_is_dml_only_and_migrator_runs_all_migrations() {
     .execute(&admin_pool)
     .await
     .expect("create disposable maintenance user");
-    sqlx::query(sqlx::AssertSqlSafe(format!(
-        "GRANT EXECUTE ON PROCEDURE `{db_name}`.prune_expired_records TO '{maint_user}'@'%'"
-    )))
-    .execute(&admin_pool)
-    .await
-    .expect("grant maintenance procedure execute privilege");
 
     let mig_url = format!("mysql://{mig_user}:{mig_pass}@{host}:{port}/{db_name}");
     let app_url = format!("mysql://{app_user}:{app_pass}@{host}:{port}/{db_name}");
@@ -203,7 +211,17 @@ async fn runtime_identity_is_dml_only_and_migrator_runs_all_migrations() {
     let customer_id = Uuid::new_v4().to_string();
     let order_id = Uuid::new_v4().to_string();
 
-    let result = run_test_body(&mig_url, &app_url, &maint_url, &customer_id, &order_id).await;
+    let result = run_test_body(&PrivilegeTestContext {
+        admin_pool: &admin_pool,
+        db_name: &db_name,
+        maint_user: &maint_user,
+        mig_url: &mig_url,
+        app_url: &app_url,
+        maint_url: &maint_url,
+        customer_id: &customer_id,
+        order_id: &order_id,
+    })
+    .await;
 
     let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
         "DROP DATABASE IF EXISTS `{db_name}`"
