@@ -69,10 +69,19 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Required check — workspace tests
         run: cargo test --workspace --locked
-      - name: Required check — MariaDB integration and least-privilege tests
+      - name: Required check — MariaDB privilege separation test
         env:
           TEST_ADMIN_DATABASE_URL: mysql://root:runner-root@127.0.0.1:3306/suki_test
-        run: cargo test -p suki-backend --locked -- --include-ignored
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(cargo test -p suki-backend --test db_privileges --locked -- --include-ignored)"
+          printf '%s\n' "$output"
+          if printf '%s\n' "$output" | grep -qE '[1-9][0-9]* ignored'; then
+            echo "ERROR: Required MariaDB privilege test was unexpectedly ignored or skipped." >&2
+            exit 1
+          fi
+          printf '%s\n' "$output" | grep -q 'test runtime_identity_is_dml_only_and_migrator_runs_all_migrations ... ok'
       - name: Verify release API URL fails closed
         shell: bash
         run: |

@@ -109,13 +109,34 @@ pub async fn verify_migrations_applied(db: &MySqlPool) -> Result<(), String> {
     verify_applied_rows(&applied, &MIGRATOR)
 }
 
-/// Validates `SHOW GRANTS FOR CURRENT_USER()` output against strict DML-only grants.
-pub fn validate_runtime_grant_lines(grants: &[String]) -> Result<(), String> {
+fn normalize_grant_schema_target(target_scope: &str) -> Option<String> {
+    let schema_part = target_scope.trim().strip_suffix(".*")?;
+    let unquoted = schema_part.trim().trim_matches('`').replace("\\_", "_");
+    if unquoted.is_empty() || unquoted.contains('%') || unquoted.contains('.') {
+        return None;
+    }
+    Some(unquoted.to_ascii_lowercase())
+}
+
+/// Validates `SHOW GRANTS FOR CURRENT_USER()` output against strict DML-only grants
+/// scoped specifically to `expected_schema`.
+pub fn validate_runtime_grant_lines(
+    grants: &[String],
+    expected_schema: &str,
+) -> Result<(), String> {
     if grants.is_empty() {
         return Err("SHOW GRANTS FOR CURRENT_USER() returned no grant rows".into());
     }
 
-    let mut dml_by_target: HashMap<String, HashSet<String>> = HashMap::new();
+    let expected_schema_norm = expected_schema
+        .trim()
+        .trim_matches('`')
+        .to_ascii_lowercase();
+    if expected_schema_norm.is_empty() {
+        return Err("Expected application schema name must not be empty".into());
+    }
+
+    let mut matched_schema_dml: HashSet<String> = HashSet::new();
 
     for raw in grants {
         let upper = raw.trim().to_ascii_uppercase();
@@ -149,24 +170,22 @@ pub fn validate_runtime_grant_lines(grants: &[String]) -> Result<(), String> {
                         "Runtime database identity must not hold global '{privilege}' on *.*: {raw}"
                     ));
                 }
-                dml_by_target
-                    .entry(target_scope.to_owned())
-                    .or_default()
-                    .insert(privilege.to_owned());
+                if normalize_grant_schema_target(target_scope).as_deref()
+                    == Some(expected_schema_norm.as_str())
+                {
+                    matched_schema_dml.insert(privilege.to_owned());
+                }
             }
         }
     }
 
-    let has_complete_dml_schema = dml_by_target.values().any(|privs| {
-        REQUIRED_RUNTIME_DML_PRIVILEGES
-            .iter()
-            .all(|required| privs.contains(*required))
-    });
+    let has_complete_dml_schema = REQUIRED_RUNTIME_DML_PRIVILEGES
+        .iter()
+        .all(|required| matched_schema_dml.contains(*required));
     if !has_complete_dml_schema {
-        return Err(
-            "Runtime database identity must hold all of SELECT, INSERT, UPDATE, and DELETE on the application schema"
-                .into(),
-        );
+        return Err(format!(
+            "Runtime database identity must hold all of SELECT, INSERT, UPDATE, and DELETE on `{expected_schema_norm}.*`"
+        ));
     }
 
     Ok(())
@@ -190,28 +209,32 @@ fn is_access_denied(error: &sqlx::Error) -> bool {
 /// Verifies both `SHOW GRANTS` and live negative DDL probes fail with access denied
 /// for the runtime `DATABASE_URL` identity.
 pub async fn verify_runtime_least_privilege(db: &MySqlPool) -> Result<(), String> {
+    let active_db: Option<String> = sqlx::query_scalar("SELECT DATABASE()")
+        .fetch_one(db)
+        .await
+        .map_err(|e| format!("Failed to inspect active database schema: {e}"))?;
+    let expected_schema = active_db
+        .filter(|name| !name.trim().is_empty())
+        .ok_or_else(|| "DATABASE_URL must select a target application schema".to_string())?;
+
     let grant_rows: Vec<String> = sqlx::query_scalar("SHOW GRANTS FOR CURRENT_USER()")
         .fetch_all(db)
         .await
         .map_err(|e| format!("Failed to inspect runtime grants: {e}"))?;
-    validate_runtime_grant_lines(&grant_rows)?;
+    validate_runtime_grant_lines(&grant_rows, &expected_schema)?;
 
     let probes: &[(&str, &str, Option<&str>)] = &[
         (
             "CREATE TABLE",
-            "CREATE TABLE `_suki_priv_probe_table` (id INT)",
-            Some("DROP TABLE IF EXISTS `_suki_priv_probe_table`"),
+            "CREATE TABLE `_suki_priv_probe_create` (id INT)",
+            Some("DROP TABLE IF EXISTS `_suki_priv_probe_create`"),
         ),
         (
             "ALTER TABLE",
-            "ALTER TABLE `_suki_priv_probe_table` ADD COLUMN id INT",
+            "ALTER TABLE `_suki_priv_probe_existing` ADD COLUMN probe_col INT",
             None,
         ),
-        (
-            "DROP TABLE",
-            "DROP TABLE IF EXISTS `_suki_priv_probe_table`",
-            None,
-        ),
+        ("DROP TABLE", "DROP TABLE `_suki_priv_probe_existing`", None),
         (
             "CREATE VIEW",
             "CREATE VIEW `_suki_priv_probe_view` AS SELECT 1",
@@ -316,7 +339,7 @@ mod tests {
             "GRANT USAGE ON *.* TO `suki`@`127.0.0.1` IDENTIFIED BY PASSWORD '*ABC'".into(),
             "GRANT SELECT, INSERT, UPDATE, DELETE ON `suki`.* TO `suki`@`127.0.0.1`".into(),
         ];
-        assert!(validate_runtime_grant_lines(&valid).is_ok());
+        assert!(validate_runtime_grant_lines(&valid, "suki").is_ok());
 
         for bad in [
             "GRANT ALL PRIVILEGES ON `suki`.* TO `suki`@`127.0.0.1`",
@@ -326,11 +349,37 @@ mod tests {
             "GRANT SELECT, TRIGGER ON `suki`.* TO `suki`@`127.0.0.1`",
             "GRANT SELECT ON *.* TO `suki`@`127.0.0.1`",
             "GRANT SELECT, INSERT, UPDATE, DELETE ON `suki`.* TO `suki`@`127.0.0.1` WITH GRANT OPTION",
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON `suki`.`users` TO `suki`@`127.0.0.1`",
         ] {
             assert!(
-                validate_runtime_grant_lines(&[bad.to_string()]).is_err(),
+                validate_runtime_grant_lines(&[bad.to_string()], "suki").is_err(),
                 "expected grant line to be rejected: {bad}"
             );
         }
+    }
+
+    #[test]
+    fn runtime_grants_reject_different_schema_and_split_schema_grants() {
+        let wrong_schema = vec![
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON `other_db`.* TO `suki`@`127.0.0.1`".into(),
+        ];
+        assert!(
+            validate_runtime_grant_lines(&wrong_schema, "suki").is_err(),
+            "grants scoped to another database must be rejected"
+        );
+
+        let split_schemas = vec![
+            "GRANT SELECT, INSERT ON `suki`.* TO `suki`@`127.0.0.1`".into(),
+            "GRANT UPDATE, DELETE ON `other_db`.* TO `suki`@`127.0.0.1`".into(),
+        ];
+        assert!(
+            validate_runtime_grant_lines(&split_schemas, "suki").is_err(),
+            "DML privileges split across schemas must be rejected"
+        );
+
+        let valid_with_escaped_underscore = vec![
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON `suki\\_app`.* TO `suki`@`127.0.0.1`".into(),
+        ];
+        assert!(validate_runtime_grant_lines(&valid_with_escaped_underscore, "suki_app").is_ok());
     }
 }

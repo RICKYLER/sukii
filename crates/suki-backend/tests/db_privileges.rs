@@ -49,10 +49,33 @@ async fn run_test_body(ctx: &PrivilegeTestContext<'_>) -> Result<(), String> {
     .await
     .map_err(|e| format!("grant maintenance procedure execute privilege: {e}"))?;
 
+    // Pre-create a disposable probe table via the migration identity so `ALTER TABLE`
+    // and `DROP TABLE` negative probes test real table permissions independently.
+    sqlx::query("CREATE TABLE `_suki_priv_probe_existing` (id INT NOT NULL PRIMARY KEY)")
+        .execute(&mig_pool)
+        .await
+        .map_err(|e| format!("create pre-existing probe table: {e}"))?;
+
     // Now the DML-only runtime identity passes read-only migration verification,
-    // key-validation backfill, bootstrap, and negative DDL/trigger checks.
+    // key-validation backfill, bootstrap, and independent negative DDL/trigger checks.
     verify_migrations_applied(&app_pool).await?;
     verify_runtime_least_privilege(&app_pool).await?;
+
+    let probe_still_exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = '_suki_priv_probe_existing'",
+    )
+    .bind(ctx.db_name)
+    .fetch_one(&mig_pool)
+    .await
+    .map_err(|e| format!("check probe table survival: {e}"))?;
+    assert_eq!(
+        probe_still_exists, 1,
+        "pre-existing probe table must remain untouched after denied ALTER/DROP probes"
+    );
+    sqlx::query("DROP TABLE `_suki_priv_probe_existing`")
+        .execute(&mig_pool)
+        .await
+        .map_err(|e| format!("drop pre-existing probe table: {e}"))?;
 
     let field_cipher = Arc::new(
         FieldCipher::from_hex(&"ab".repeat(32)).map_err(|e| format!("field cipher: {e}"))?,
@@ -223,26 +246,45 @@ async fn runtime_identity_is_dml_only_and_migrator_runs_all_migrations() {
     })
     .await;
 
-    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DROP DATABASE IF EXISTS `{db_name}`"
-    )))
-    .execute(&admin_pool)
-    .await;
-    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DROP USER IF EXISTS '{mig_user}'@'%'"
-    )))
-    .execute(&admin_pool)
-    .await;
-    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DROP USER IF EXISTS '{app_user}'@'%'"
-    )))
-    .execute(&admin_pool)
-    .await;
-    let _ = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "DROP USER IF EXISTS '{maint_user}'@'%'"
-    )))
-    .execute(&admin_pool)
-    .await;
+    let mut cleanup_errors = Vec::new();
+    for (label, stmt) in [
+        (
+            "drop database",
+            format!("DROP DATABASE IF EXISTS `{db_name}`"),
+        ),
+        (
+            "drop migrator user",
+            format!("DROP USER IF EXISTS '{mig_user}'@'%'"),
+        ),
+        (
+            "drop runtime user",
+            format!("DROP USER IF EXISTS '{app_user}'@'%'"),
+        ),
+        (
+            "drop maintenance user",
+            format!("DROP USER IF EXISTS '{maint_user}'@'%'"),
+        ),
+    ] {
+        if let Err(err) = sqlx::query(sqlx::AssertSqlSafe(stmt))
+            .execute(&admin_pool)
+            .await
+        {
+            cleanup_errors.push(format!("{label}: {err}"));
+        }
+    }
 
-    result.expect("disposable MariaDB privilege verification failed");
+    if let Err(err) = result {
+        if !cleanup_errors.is_empty() {
+            panic!(
+                "disposable MariaDB privilege verification failed: {err}; cleanup errors: {}",
+                cleanup_errors.join("; ")
+            );
+        }
+        panic!("disposable MariaDB privilege verification failed: {err}");
+    }
+    assert!(
+        cleanup_errors.is_empty(),
+        "disposable MariaDB cleanup failed: {}",
+        cleanup_errors.join("; ")
+    );
 }
