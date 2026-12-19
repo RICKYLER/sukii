@@ -69,7 +69,7 @@ async fn run_test_body(
             id, customer_id, status, payment_status, distance_meters, delivery_fee_centavos, \
             goods_subtotal_centavos, authorized_goods_centavos, idempotency_key, request_hash, \
             created_at, updated_at, delivery_address_encrypted, total_amount_centavos_encrypted\
-         ) VALUES (?, ?, 'pending_payment', 'awaiting_payment', 1200, 6000, 45000, 45000, 'priv-idem-1', 'reqhash', 1700000000, 1700000000, ?, ?)",
+         ) VALUES (?, ?, 'awaiting_payment', 'awaiting_payment', 1200, 6000, 45000, 45000, 'priv-idem-1', 'reqhash', 1700000000, 1700000000, ?, ?)",
     )
     .bind(order_id)
     .bind(customer_id)
