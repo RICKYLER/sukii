@@ -456,6 +456,7 @@ pub async fn assign(
     Json(v): Json<Assignment>,
 ) -> Result<Json<Acknowledged>> {
     u.require(&["admin"])?;
+    s.rate_limits.admin_action(&u.id)?;
     let mut tx = s.db.begin().await?;
     let o = locked(&mut tx, &u, &oid).await?;
     if ![
@@ -660,15 +661,19 @@ pub async fn purchase(
         return Err(ApiError::bad("Purchased quantity must be positive"));
     }
     let value = cost(v.actual_unit_price_centavos, v.actual_quantity_milli)?;
-    let available: Option<(Option<i64>,)> = sqlx::query_as(
-        "SELECT available_quantity_milli FROM order_items WHERE id=? AND order_id=? FOR UPDATE",
+    let available: Option<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT vendor_id,available_quantity_milli FROM order_items WHERE id=? AND order_id=? FOR UPDATE",
     )
     .bind(&iid)
     .bind(&oid)
     .fetch_optional(&mut *tx)
     .await?;
-    let available = available.ok_or(ApiError::bad("Item not found"))?.0;
-    validate_vendor_quantity(o.vendor_id.is_some(), available, v.actual_quantity_milli)?;
+    let (item_vendor_id, available) = available.ok_or(ApiError::bad("Item not found"))?;
+    validate_vendor_quantity(
+        o.vendor_id.is_some() || !item_vendor_id.is_empty(),
+        available,
+        v.actual_quantity_milli,
+    )?;
     let proposed:Option<(i64,i64,String)>=sqlx::query_as("SELECT quantity_milli,unit_price_centavos,status FROM substitutions WHERE item_id=? ORDER BY id DESC LIMIT 1").bind(&iid).fetch_optional(&mut *tx).await?;
     if let Some((qty, price, status)) = proposed
         && (status == "pending"
@@ -817,17 +822,28 @@ pub async fn decide_adjustment(
         .bind(aid)
         .execute(&mut *tx)
         .await?;
-    if v.approved {
+    let next_status = if v.approved {
         sqlx::query("UPDATE orders SET authorized_goods_centavos=? WHERE id=?")
             .bind(total)
             .bind(&oid)
             .execute(&mut *tx)
             .await?;
-        if o.is_cod()
-            || crate::payments::received(&mut tx, &oid).await? >= total + o.delivery_fee_centavos
-        {
-            history(&mut tx, &u, &oid, "shopping").await?;
-        }
+        let received_centavos = if o.is_cod() {
+            0
+        } else {
+            crate::payments::received(&mut tx, &oid).await?
+        };
+        adjustment_next_status(
+            true,
+            o.is_cod(),
+            received_centavos,
+            total + o.delivery_fee_centavos,
+        )
+    } else {
+        adjustment_next_status(false, o.is_cod(), 0, total + o.delivery_fee_centavos)
+    };
+    if let Some(status) = next_status {
+        history(&mut tx, &u, &oid, status).await?;
     }
     audit(
         &mut tx,
@@ -984,6 +1000,19 @@ pub async fn propose_adjustment(
     Ok(Json(Created { id: aid }))
 }
 
+fn adjustment_next_status(
+    approved: bool,
+    is_cod: bool,
+    received_centavos: i64,
+    required_total_centavos: i64,
+) -> Option<&'static str> {
+    if !approved || is_cod || received_centavos >= required_total_centavos {
+        Some("shopping")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1002,5 +1031,22 @@ mod tests {
         assert!(validate_vendor_quantity(true, Some(2_000), 2_000).is_ok());
         assert!(validate_vendor_quantity(true, Some(2_000), 0).is_ok());
         assert!(validate_vendor_quantity(false, None, 1).is_ok());
+    }
+
+    #[test]
+    fn adjustment_decision_transitions_safely() {
+        assert_eq!(
+            adjustment_next_status(false, false, 50_000, 70_000),
+            Some("shopping")
+        );
+        assert_eq!(
+            adjustment_next_status(true, true, 0, 70_000),
+            Some("shopping")
+        );
+        assert_eq!(
+            adjustment_next_status(true, false, 70_000, 70_000),
+            Some("shopping")
+        );
+        assert_eq!(adjustment_next_status(true, false, 50_000, 70_000), None);
     }
 }

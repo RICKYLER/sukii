@@ -1911,6 +1911,29 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         json!({"status":"shopping"}),
     )
     .await;
+    let rejected_adjustment = ok(
+        &app,
+        "POST",
+        &format!("{path2}/adjustments"),
+        &courier,
+        json!({"proposed_goods_centavos":64000,"reason":"Test rejecting proposed adjustment."}),
+    )
+    .await;
+    ok(
+        &app,
+        "POST",
+        &format!(
+            "{path2}/adjustments/{}",
+            rejected_adjustment["id"].as_str().unwrap()
+        ),
+        &customer,
+        json!({"approved":false}),
+    )
+    .await;
+    assert_eq!(
+        ok(&app, "GET", &path2, &customer, Value::Null).await["order"]["status"],
+        "shopping"
+    );
     let adjustment=ok(&app,"POST",&format!("{path2}/adjustments"),&courier,json!({"proposed_goods_centavos":63000,"reason":"Vendor reports higher actual weight; ask before buying."})).await;
     assert_eq!(
         call(
@@ -1950,6 +1973,14 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     .await;
     let second_detail = ok(&app, "GET", &path2, &customer, Value::Null).await;
     let second_item = second_detail["items"][0]["id"].as_str().unwrap();
+    ok(
+        &app,
+        "PUT",
+        &format!("/api/vendor/items/{second_item}"),
+        &vendor,
+        json!({"available_quantity_milli":3000}),
+    )
+    .await;
     ok(&app,"PUT",&format!("{path2}/items/{second_item}/purchase"),&courier,json!({"actual_quantity_milli":3000,"actual_unit_price_centavos":21000,"unavailable":false})).await;
     assert_eq!(
         ok(
@@ -2394,6 +2425,14 @@ async fn marketplace_workflow(
     ok(app, "PATCH", &status, rider, json!({"status":"shopping"})).await;
     let detail = ok(app, "GET", &path, rider, Value::Null).await;
     let line_id = detail["items"][0]["id"].as_str().unwrap();
+    ok(
+        app,
+        "PUT",
+        &format!("/api/vendor/items/{line_id}"),
+        vendor,
+        json!({"available_quantity_milli":2000}),
+    )
+    .await;
     ok(app, "PUT", &format!("{path}/items/{line_id}/purchase"), rider,
         json!({"actual_quantity_milli":2000,"actual_unit_price_centavos":24500,"unavailable":false})).await;
     let reconciliation = ok(
@@ -2873,11 +2912,36 @@ async fn marketplace_workflow(
             .any(|p| p["id"] == evidence["id"]
                 && p["reference_hash"] == suki_shared::crypto::gcash_reference_hash(&reference))
     );
+    assert_eq!(
+        call(
+            app,
+            "GET",
+            &format!("{direct}/payments"),
+            rider,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let payment_verify_path = format!("/api/payments/{}/verify", evidence["id"].as_str().unwrap());
+    assert_eq!(
+        call(
+            app,
+            "POST",
+            &payment_verify_path,
+            rider,
+            json!({"approved":true,"received_amount_centavos":58500}),
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
     ok(
         app,
         "POST",
-        &format!("/api/payments/{}/verify", evidence["id"].as_str().unwrap()),
-        rider,
+        &payment_verify_path,
+        admin,
         json!({"approved":true,"received_amount_centavos":58500}),
     )
     .await;
@@ -2995,6 +3059,14 @@ async fn marketplace_workflow(
     .await;
     let detail = ok(app, "GET", &canceled_path, rider, Value::Null).await;
     let item = &detail["items"][0];
+    ok(
+        app,
+        "PUT",
+        &format!("/api/vendor/items/{}", item["id"].as_str().unwrap()),
+        vendor,
+        json!({"available_quantity_milli": item["quantity_milli"]}),
+    )
+    .await;
     ok(app, "PUT", &format!("{canceled_path}/items/{}/purchase", item["id"].as_str().unwrap()), rider,
         json!({"actual_quantity_milli": item["quantity_milli"], "actual_unit_price_centavos": item["unit_price_centavos"], "unavailable":false})).await;
     ok(
@@ -3018,7 +3090,7 @@ async fn marketplace_workflow(
         "PUT",
         &format!("{canceled_path}/location"),
         rider,
-        json!({"lat":7.05,"lng":125.59}),
+        json!({"lat":7.05,"lng":125.59,"observed_at":now()}),
     )
     .await;
     let cancel_url = format!("ws://{address}/api/rider/location/stream?order_id={canceled_id}");

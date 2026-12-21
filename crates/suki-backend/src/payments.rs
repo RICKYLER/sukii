@@ -7,7 +7,7 @@ pub async fn for_order(
     u: User,
     Path(oid): Path<String>,
 ) -> Result<Json<Vec<Payment>>> {
-    u.require(&["admin", "courier"])?;
+    u.require(&["admin"])?;
     orders::access(&s, &u, &oid).await?;
     let payments = sqlx::query_as(
         "SELECT * FROM payments WHERE order_id=? AND status='under_verification' ORDER BY created_at",
@@ -113,6 +113,7 @@ pub async fn verify(
     // Couriers may collect COD cash, but cannot verify customer-submitted GCash evidence.
     // GCash evidence verification is an admin-only financial control; couriers collect COD only.
     u.require(&["admin"])?;
+    s.rate_limits.admin_action(&u.id)?;
     let oid: String = sqlx::query_scalar("SELECT order_id FROM payments WHERE id=?")
         .bind(&pid)
         .fetch_optional(&s.db)
@@ -162,8 +163,10 @@ pub async fn verify(
     }
     let status = if v.approved { "paid" } else { "rejected" };
     sqlx::query("UPDATE payments SET status=?,received_amount_centavos=?,verified_by=?,verified_at=? WHERE id=?").bind(status).bind(v.received_amount_centavos).bind(&u.id).bind(now()).bind(&pid).execute(&mut *tx).await?;
+    let order_payment_status =
+        verified_order_payment_status(v.approved, received(&mut tx, &oid).await?);
     sqlx::query("UPDATE orders SET payment_status=? WHERE id=?")
-        .bind(status)
+        .bind(order_payment_status)
         .bind(&oid)
         .execute(&mut *tx)
         .await?;
@@ -215,6 +218,7 @@ pub async fn refund(
     Json(v): Json<RefundReference>,
 ) -> Result<Json<Acknowledged>> {
     u.require(&["admin"])?;
+    s.rate_limits.admin_action(&u.id)?;
     let reference = text(&v.reference, 6, 100)?;
     let oid: String = sqlx::query_scalar("SELECT order_id FROM refunds WHERE id=?")
         .bind(&rid)
@@ -393,4 +397,24 @@ pub async fn settle_vendor(
         suki_shared::realtime::AppEvent::AdminQueueUpdated,
     );
     Ok(Json(Acknowledged { ok: true }))
+}
+
+fn verified_order_payment_status(approved: bool, total_received_centavos: i64) -> &'static str {
+    if approved || total_received_centavos > 0 {
+        "paid"
+    } else {
+        "rejected"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejecting_incremental_payment_preserves_prior_paid_status() {
+        assert_eq!(verified_order_payment_status(true, 50_000), "paid");
+        assert_eq!(verified_order_payment_status(false, 50_000), "paid");
+        assert_eq!(verified_order_payment_status(false, 0), "rejected");
+    }
 }

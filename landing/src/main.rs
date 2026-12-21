@@ -50,7 +50,6 @@ use suki_shared::{
     reviews::Reputation,
     vendors::{Availability, Category, VendorItem},
 };
-use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
@@ -655,8 +654,51 @@ pub fn app_router(assets_dir: PathBuf, state: LandingState) -> Router {
             origin_state,
             enforce_same_origin,
         ))
-        .layer(CorsLayer::permissive())
+        .layer(middleware::from_fn(security_headers))
         .layer(TraceLayer::new_for_http())
+}
+
+fn is_no_store_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/customer"
+            | "/vendor"
+            | "/rider"
+            | "/admin"
+            | "/account"
+            | "/login"
+            | "/register"
+            | "/forgot-password"
+            | "/reset-password"
+    ) || path.starts_with("/customer/")
+        || path.starts_with("/vendor/")
+        || path.starts_with("/rider/")
+        || path.starts_with("/admin/")
+}
+
+async fn security_headers(request: Request, next: Next) -> Response {
+    let no_store = is_no_store_path(request.uri().path());
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        axum::http::header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        axum::http::header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if no_store {
+        headers.insert(
+            axum::http::header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        );
+    }
+    response
 }
 
 async fn enforce_same_origin(
@@ -1390,11 +1432,17 @@ fn parse_basket_cookie(cookie_hdr: &str) -> Vec<(String, i64)> {
     items
 }
 
-fn basket_cookie_header(items: &[(String, i64)]) -> HeaderValue {
+fn basket_cookie_header(items: &[(String, i64)], secure: bool) -> HeaderValue {
+    let secure_attr = if secure { "; Secure" } else { "" };
     if items.is_empty() {
-        return HeaderValue::from_static(
-            "suki_web_basket=; Path=/customer; HttpOnly; SameSite=Lax; Max-Age=0",
-        );
+        return HeaderValue::from_str(&format!(
+            "suki_web_basket=; Path=/customer; HttpOnly; SameSite=Lax; Max-Age=0{secure_attr}"
+        ))
+        .unwrap_or_else(|_| {
+            HeaderValue::from_static(
+                "suki_web_basket=; Path=/customer; HttpOnly; SameSite=Lax; Max-Age=0",
+            )
+        });
     }
     let encoded = items
         .iter()
@@ -1402,7 +1450,7 @@ fn basket_cookie_header(items: &[(String, i64)]) -> HeaderValue {
         .collect::<Vec<_>>()
         .join(",");
     HeaderValue::from_str(&format!(
-        "{BASKET_COOKIE}={encoded}; Path=/customer; HttpOnly; SameSite=Lax; Max-Age=86400"
+        "{BASKET_COOKIE}={encoded}; Path=/customer; HttpOnly; SameSite=Lax; Max-Age=86400{secure_attr}"
     ))
     .unwrap_or_else(|_| {
         HeaderValue::from_static(
@@ -1730,7 +1778,10 @@ async fn handle_customer_basket(
 
     let mut out = HeaderMap::new();
     append_set_cookies(&mut out, &refreshed_cookies);
-    out.insert(SET_COOKIE, basket_cookie_header(&items));
+    out.insert(
+        SET_COOKIE,
+        basket_cookie_header(&items, s.app_origin.starts_with("https://")),
+    );
     if let Ok(hv) = HeaderValue::from_str(&loc) {
         out.insert(LOCATION, hv);
     } else {
@@ -1925,7 +1976,10 @@ async fn handle_customer_checkout(
                 .await
                 .map(|c| c.id)
                 .unwrap_or_default();
-            out.insert(SET_COOKIE, basket_cookie_header(&[]));
+            out.insert(
+                SET_COOKIE,
+                basket_cookie_header(&[], s.app_origin.starts_with("https://")),
+            );
             let loc = format!(
                 "/customer?order={}&msg=Order+placed.#orders",
                 encode_url_param(&order_id)
@@ -2565,7 +2619,24 @@ fn vendor_redirect_response(mut out: HeaderMap, dest: &str) -> Response {
     (StatusCode::SEE_OTHER, out).into_response()
 }
 
+fn valid_vendor_image_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".jpg") else {
+        return false;
+    };
+    let bytes = stem.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    bytes.iter().enumerate().all(|(idx, b)| match idx {
+        8 | 13 | 18 | 23 => *b == b'-',
+        _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+    })
+}
+
 async fn handle_vendor_image(State(s): State<LandingState>, Path(name): Path<String>) -> Response {
+    if !valid_vendor_image_name(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let Ok(res) = s
         .client
         .get(format!("{}/images/vendor/{name}", s.api_base))
@@ -4474,5 +4545,77 @@ mod tests {
             non_admin.headers().get(LOCATION).unwrap().to_str().unwrap(),
             "/account"
         );
+    }
+
+    #[test]
+    fn vendor_image_name_rejects_traversal_and_non_uuid_paths() {
+        assert!(valid_vendor_image_name(
+            "123e4567-e89b-12d3-a456-426614174000.jpg"
+        ));
+        assert!(!valid_vendor_image_name("../../api/health"));
+        assert!(!valid_vendor_image_name("..%2F..%2Fapi%2Fhealth.jpg"));
+        assert!(!valid_vendor_image_name(
+            "123e4567-e89b-12d3-a456-426614174000.png"
+        ));
+        assert!(!valid_vendor_image_name(
+            "123E4567-E89B-12D3-A456-426614174000.jpg"
+        ));
+    }
+
+    #[test]
+    fn basket_cookie_header_adds_secure_attribute_when_https() {
+        let http_cookie = basket_cookie_header(&[("1".into(), 1000)], false);
+        assert!(!http_cookie.to_str().unwrap().contains("; Secure"));
+
+        let https_cookie = basket_cookie_header(&[("1".into(), 1000)], true);
+        assert!(https_cookie.to_str().unwrap().contains("; Secure"));
+
+        let cleared_https = basket_cookie_header(&[], true);
+        assert!(cleared_https.to_str().unwrap().contains("; Secure"));
+    }
+
+    #[tokio::test]
+    async fn app_router_omits_wildcard_cors_and_sets_security_headers() {
+        let app = app_router(PathBuf::from("../assets"), test_state());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test listener");
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        let client = reqwest::Client::new();
+        let res = client
+            .get(format!("http://{addr}/login"))
+            .header("origin", "https://evil.example")
+            .send()
+            .await
+            .expect("request /login");
+        assert_eq!(res.status(), reqwest::StatusCode::OK);
+        assert!(res.headers().get("access-control-allow-origin").is_none());
+        assert_eq!(
+            res.headers()
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            res.headers()
+                .get("x-frame-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("DENY")
+        );
+        assert_eq!(
+            res.headers()
+                .get("cache-control")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        server.abort();
     }
 }

@@ -19,6 +19,7 @@ pub async fn update_settings(
     Json(v): Json<Settings>,
 ) -> Result<Json<Acknowledged>> {
     u.require(&["admin"])?;
+    s.rate_limits.admin_action(&u.id)?;
     coordinates(v.pickup_lat, v.pickup_lng)?;
     coordinates(v.south, v.west)?;
     coordinates(v.north, v.east)?;
@@ -61,7 +62,8 @@ pub async fn pending_approvals(
             "SELECT u.id,u.name,u.email,u.phone,u.role,v.shop_name AS stall_name,u.created_at
          FROM users u LEFT JOIN vendor_profiles v ON v.user_id=u.id AND u.role='vendor'
          WHERE u.status='pending_approval' AND u.role IN ('vendor','courier')
-         ORDER BY u.created_at,u.id",
+         ORDER BY u.created_at,u.id
+         LIMIT 500",
         )
         .fetch_all(&s.db)
         .await?,
@@ -273,6 +275,11 @@ pub async fn expense(
     let o = crate::orders::locked(&mut tx, &u, &oid).await?;
     if u.role == "courier" && o.courier_id.as_deref() != Some(&u.id) {
         return Err(ApiError::forbidden());
+    }
+    if matches!(o.status.as_str(), "completed" | "canceled") {
+        return Err(ApiError::conflict(
+            "Cannot record expenses on completed or canceled orders",
+        ));
     }
     if !(1..=100_000_000).contains(&v.amount_centavos) {
         return Err(ApiError::bad("Invalid expense amount"));

@@ -22,7 +22,10 @@ pub mod vendors;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, State},
-    http::{HeaderMap, Method, StatusCode},
+    http::{
+        HeaderMap, Method, StatusCode,
+        header::{HeaderValue, VARY},
+    },
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, patch, post, put},
@@ -201,6 +204,35 @@ pub async fn audit(
     .await?;
     Ok(())
 }
+pub(crate) fn is_allowed_cors_origin(
+    origin: &str,
+    configured_origin: &str,
+    allow_local_dev_origins: bool,
+) -> bool {
+    if origin == configured_origin {
+        return true;
+    }
+    if !allow_local_dev_origins {
+        return false;
+    }
+    let Ok(url) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || origin.ends_with('/')
+    {
+        return false;
+    }
+    matches!(
+        (url.scheme(), url.host_str()),
+        ("https", Some("localhost")) | ("http", Some("localhost" | "10.0.2.2"))
+    )
+}
+
 async fn safety(
     State(s): State<App>,
     headers: HeaderMap,
@@ -208,13 +240,8 @@ async fn safety(
     next: Next,
 ) -> Response {
     let origin_str = headers.get("origin").and_then(|v| v.to_str().ok());
-    let is_allowed_origin = origin_str.is_none_or(|o| {
-        o == s.origin
-            || o == "https://localhost"
-            || o == "http://localhost"
-            || o.starts_with("http://10.0.2.2:")
-            || o.starts_with("http://localhost:")
-    });
+    let is_allowed_origin =
+        origin_str.is_none_or(|o| is_allowed_cors_origin(o, &s.origin, !s.secure_cookies));
 
     if req.method() == Method::OPTIONS {
         if !is_allowed_origin {
@@ -224,6 +251,8 @@ async fn safety(
             .status(StatusCode::NO_CONTENT)
             .body(axum::body::Body::empty())
             .unwrap();
+        res.headers_mut()
+            .append(VARY, HeaderValue::from_static("Origin"));
         if let Some(o) = origin_str
             && let Ok(val) = o.parse()
         {
@@ -259,6 +288,9 @@ async fn safety(
     response
         .headers_mut()
         .insert("x-content-type-options", "nosniff".parse().unwrap());
+    response
+        .headers_mut()
+        .append(VARY, HeaderValue::from_static("Origin"));
     if let Some(o) = origin_str
         && is_allowed_origin
         && let Ok(val) = o.parse()
@@ -489,5 +521,37 @@ mod tests {
         assert!(coordinates(f64::NAN, 125.0).is_err());
         assert!(coordinates(7.1, 181.0).is_err());
         assert!(coordinates(7.1, 125.6).is_ok())
+    }
+    #[test]
+    fn cors_origin_validation_blocks_prod_localhost_and_prefix_bypasses() {
+        let prod = "https://app.suki.davao";
+        assert!(is_allowed_cors_origin(prod, prod, false));
+        assert!(!is_allowed_cors_origin("https://localhost", prod, false));
+        assert!(!is_allowed_cors_origin(
+            "http://localhost:3000",
+            prod,
+            false
+        ));
+        assert!(!is_allowed_cors_origin("http://10.0.2.2:3000", prod, false));
+
+        let dev = "http://localhost:3000";
+        assert!(is_allowed_cors_origin(dev, dev, true));
+        assert!(is_allowed_cors_origin("https://localhost", dev, true));
+        assert!(is_allowed_cors_origin("http://10.0.2.2:8080", dev, true));
+        assert!(!is_allowed_cors_origin(
+            "http://localhost:80.evil.example",
+            dev,
+            true
+        ));
+        assert!(!is_allowed_cors_origin(
+            "http://localhost@evil.example",
+            dev,
+            true
+        ));
+        assert!(!is_allowed_cors_origin(
+            "http://10.0.2.2:3000/callback",
+            dev,
+            true
+        ));
     }
 }

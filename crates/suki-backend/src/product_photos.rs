@@ -191,13 +191,20 @@ pub async fn add(
     mut multipart: Multipart,
 ) -> Result<Json<Created<String>>> {
     u.require(&["vendor"])?;
+    s.rate_limits.upload(&u.id)?;
+    let owner: Option<String> = sqlx::query_scalar("SELECT vendor_id FROM products WHERE id=?")
+        .bind(pid)
+        .fetch_optional(&s.db)
+        .await?;
+    if owner.as_deref() != Some(u.id.as_str()) {
+        return Err(ApiError::forbidden());
+    }
     let permit = crate::media::UPLOADS.try_acquire().map_err(|_| {
         ApiError(
             StatusCode::TOO_MANY_REQUESTS,
             "Photo uploads are busy; retry shortly".into(),
         )
     })?;
-    s.rate_limits.upload(&u.id)?;
     let mut photo = None;
     let mut caption = String::new();
     while let Some(field) = multipart
