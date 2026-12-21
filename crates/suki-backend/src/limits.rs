@@ -176,8 +176,6 @@ pub(crate) fn is_upload_route(path: &str, method: &Method) -> bool {
     (path.starts_with("/api/upload/")
         && matches!(*method, Method::POST | Method::PUT | Method::PATCH))
         || (path == "/api/vendor/goods" && *method == Method::POST)
-        || (path.starts_with("/api/vendor/goods/")
-            && (*method == Method::PUT || (path.ends_with("/photos") && *method == Method::POST)))
         || (path == "/api/customer/product-requests" && *method == Method::POST)
         || (path.starts_with("/api/orders/")
             && path.ends_with("/evidence")
@@ -251,10 +249,10 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
 mod tests {
     use super::*;
     #[test]
-    fn upload_route_classification_covers_product_mutations() {
+    fn upload_route_classification_avoids_double_charging_handler_limited_routes() {
         assert!(is_upload_route("/api/vendor/goods", &Method::POST));
-        assert!(is_upload_route("/api/vendor/goods/42", &Method::PUT));
-        assert!(is_upload_route(
+        assert!(!is_upload_route("/api/vendor/goods/42", &Method::PUT));
+        assert!(!is_upload_route(
             "/api/vendor/goods/42/photos",
             &Method::POST
         ));
