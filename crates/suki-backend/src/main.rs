@@ -1,6 +1,35 @@
 use std::sync::Arc;
 use suki_api::{AppState, router};
 
+const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8080";
+
+fn validate_bind_addr(
+    value: Option<&str>,
+    allow_non_loopback: Option<&str>,
+) -> Result<std::net::SocketAddr, &'static str> {
+    let allow_non_loopback = match allow_non_loopback.map(str::trim) {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(_) => return Err("ALLOW_NON_LOOPBACK_BIND must be exactly true or false"),
+    };
+    let raw = match value {
+        Some(value) if value.trim().is_empty() => {
+            return Err("BIND_ADDR cannot be empty when set; omit it to default to 127.0.0.1:8080");
+        }
+        Some(value) => value.trim(),
+        None => DEFAULT_BIND_ADDR,
+    };
+    let addr: std::net::SocketAddr = raw
+        .parse()
+        .map_err(|_| "BIND_ADDR must be a valid <ip>:<port> socket address")?;
+    if !addr.ip().is_loopback() && !allow_non_loopback {
+        return Err(
+            "Non-loopback BIND_ADDR requires ALLOW_NON_LOOPBACK_BIND=true and an isolated ingress/firewall boundary",
+        );
+    }
+    Ok(addr)
+}
+
 fn validate_app_origin(
     value: Option<String>,
     production: bool,
@@ -102,6 +131,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
+    let bind_addr_env = match std::env::var("BIND_ADDR") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let allow_non_loopback_env = match std::env::var("ALLOW_NON_LOOPBACK_BIND") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let bind_addr =
+        validate_bind_addr(bind_addr_env.as_deref(), allow_non_loopback_env.as_deref())?;
     let s = Arc::new(AppState {
         db,
         rate_limits: Arc::new(suki_api::limits::RateLimits::from_env().map_err(
@@ -128,10 +169,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app_events: tokio::sync::broadcast::channel(256).0,
     });
 
-    let listener = tokio::net::TcpListener::bind(
-        std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".into()),
-    )
-    .await?;
+    let listener = tokio::net::TcpListener::bind(bind_addr).await?;
 
     tracing::info!(address=%listener.local_addr()?,"Suki API ready");
     let images = std::env::var_os("SUKI_IMAGE_DIR")
@@ -169,7 +207,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_app_origin, validate_cookie_security};
+    use super::{validate_app_origin, validate_bind_addr, validate_cookie_security};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
     #[test]
     fn production_requires_explicit_https_origin() {
@@ -196,5 +235,62 @@ mod tests {
         assert!(validate_cookie_security(Some("false"), true, true).is_err());
         assert!(validate_cookie_security(Some("yes"), false, true).is_err());
         assert!(validate_cookie_security(None, true, false).is_err());
+    }
+
+    #[test]
+    fn bind_addr_defaults_to_loopback_when_unset() {
+        assert_eq!(
+            validate_bind_addr(None, None),
+            Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080))
+        );
+    }
+
+    #[test]
+    fn bind_addr_accepts_explicit_loopback_ipv4_and_ipv6() {
+        assert_eq!(
+            validate_bind_addr(Some("127.0.0.1:9090"), None),
+            Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9090))
+        );
+        assert_eq!(
+            validate_bind_addr(Some("[::1]:8080"), Some("false")),
+            Ok(SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 8080))
+        );
+    }
+
+    #[test]
+    fn bind_addr_rejects_empty_and_malformed_values() {
+        for invalid in ["", "   ", "localhost:8080", "0.0.0.0", "127.0.0.1:99999"] {
+            assert!(
+                validate_bind_addr(Some(invalid), Some("true")).is_err(),
+                "expected {invalid:?} to be rejected"
+            );
+        }
+        assert!(validate_bind_addr(None, Some("yes")).is_err());
+    }
+
+    #[test]
+    fn bind_addr_rejects_wildcard_and_non_loopback_without_opt_in() {
+        for non_loopback in ["0.0.0.0:8080", "[::]:8080", "10.0.1.10:8080"] {
+            assert!(
+                validate_bind_addr(Some(non_loopback), None).is_err(),
+                "expected {non_loopback} without opt-in to fail"
+            );
+            assert!(
+                validate_bind_addr(Some(non_loopback), Some("false")).is_err(),
+                "expected {non_loopback} with opt-in=false to fail"
+            );
+        }
+    }
+
+    #[test]
+    fn bind_addr_allows_wildcard_with_explicit_opt_in() {
+        assert_eq!(
+            validate_bind_addr(Some("0.0.0.0:8080"), Some("true")),
+            Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8080))
+        );
+        assert_eq!(
+            validate_bind_addr(Some("[::]:8080"), Some("true")),
+            Ok(SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 8080))
+        );
     }
 }
