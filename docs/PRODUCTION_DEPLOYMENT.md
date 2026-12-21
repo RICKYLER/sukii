@@ -315,6 +315,21 @@ sudo certbot --nginx -d your-domain.example
 
 ### 7.2 Nginx Configuration
 
+Nginx rate-limit zones must be declared in the `http` context, not inside a
+`server` block. On standard Debian/Ubuntu packages, files in
+`/etc/nginx/conf.d/*.conf` are included from the `http` context.
+
+First, create the shared zones:
+
+```nginx
+# /etc/nginx/conf.d/suki-rate-limits.conf
+# This file is included by nginx.conf inside the http {} context.
+limit_req_zone $binary_remote_addr zone=auth:10m rate=5r/m;
+limit_req_zone $binary_remote_addr zone=api:10m rate=60r/m;
+```
+
+Then configure the virtual host:
+
 ```nginx
 # /etc/nginx/sites-available/suki
 
@@ -334,14 +349,22 @@ server {
     ssl_protocols       TLSv1.2 TLSv1.3;
     ssl_ciphers         HIGH:!aNULL:!MD5;
 
-    # Rate limiting — protect registration and login endpoints
-    limit_req_zone $binary_remote_addr zone=auth:10m rate=5r/m;
-    limit_req_zone $binary_remote_addr zone=api:10m rate=60r/m;
-
-    # Body size limit consistent with the API's 32 KiB cap
+    # Body size limit consistent with the API's upload policy.
     client_max_body_size 6m;  # 5 MiB photo + overhead
 
-    # API (REST)
+    # More-specific regex location takes precedence over the /api/ prefix.
+    # Authentication endpoints receive the strict auth zone.
+    location ~ ^/api/auth/(register|login)(/|$) {
+        limit_req zone=auth burst=5 nodelay;
+        proxy_pass         http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header   Host $host;
+        proxy_set_header   X-Real-IP $remote_addr;
+        proxy_set_header   X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+    }
+
+    # General API routes receive the API zone.
     location /api/ {
         limit_req zone=api burst=20 nodelay;
         proxy_pass         http://127.0.0.1:8080;
@@ -353,15 +376,9 @@ server {
         proxy_read_timeout 30s;
     }
 
-    # Authentication endpoints — stricter rate limit
-    location ~ ^/api/auth/(register|login) {
-        limit_req zone=auth burst=5 nodelay;
-        proxy_pass         http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-        proxy_set_header   Host $host;
-    }
-
-    # WebSocket endpoints — /api/orders/:id/events and /api/orders/:id/chat/ws
+    # WebSocket endpoints — /api/orders/:id/events and /api/orders/:id/chat/ws.
+    # This dedicated regex location intentionally has no request-rate zone;
+    # configure a separate connection/handshake policy if required.
     location ~ ^/api/orders/[^/]+/(events|chat/ws)$ {
         proxy_pass             http://127.0.0.1:8080;
         proxy_http_version     1.1;
@@ -369,7 +386,8 @@ server {
         proxy_set_header       Connection "upgrade";
         proxy_set_header       Host       $host;
         proxy_set_header       Origin     $http_origin;
-        proxy_read_timeout     3600s;  # keep WS alive
+        proxy_set_header       X-Real-IP  $remote_addr;
+        proxy_read_timeout     3600s;
         proxy_send_timeout     3600s;
     }
 
@@ -382,6 +400,21 @@ server {
     }
 }
 ```
+
+Enable the site and validate the exact loaded configuration before reload:
+
+```bash
+sudo ln -sfn /etc/nginx/sites-available/suki /etc/nginx/sites-enabled/suki
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+Verify that `/etc/nginx/nginx.conf` includes `/etc/nginx/conf.d/*.conf`
+inside its `http {…}` block. If your distribution uses a different include
+layout, place the zone file at an equivalent path included from `http`.
+Keep the auth regex above the general prefix in this virtual host; the
+WebSocket regex is intentionally separate and must be covered by a suitable
+connection policy at the ingress when exposed publicly.
 
 ### Landing origin configuration
 
