@@ -99,7 +99,7 @@ Example:
 export SUKI_API_URL="https://api.your-domain.com"
 ```
 
-Do not use `http://localhost:8080` for a release APK. On a physical Android device, localhost points to the device itself, not your development computer. For local device testing, use your computer's LAN IP and ensure the API is reachable from the phone; the app enforces HTTPS except for localhost/loopback, so use a trusted HTTPS development endpoint for a real device.
+Do not use `http://localhost:8080` for a release APK. On a physical Android device, localhost points to the device itself, not your development computer. For local device testing, use your computer's LAN IP (setting `BIND_ADDR=<lan-ip>:8080` and `ALLOW_NON_LOOPBACK_BIND=true` on the local dev API) and ensure the API is reachable from the phone; the app enforces HTTPS except for localhost/loopback, so use a trusted HTTPS development endpoint for a real device.
 
 Before building, verify the API health endpoint from a device-accessible network:
 

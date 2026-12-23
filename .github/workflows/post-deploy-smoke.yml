@@ -7,6 +7,11 @@ on:
         description: HTTPS base URL of the deployed Suki API (without trailing slash)
         required: true
         type: string
+      direct_port:
+        description: Direct backend port that must not be reachable outside TLS ingress (set empty to skip)
+        required: false
+        default: '8080'
+        type: string
 
 permissions:
   contents: read
@@ -21,9 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Validate target URL
+      - name: Validate inputs
         env:
           BASE_URL: ${{ inputs.base_url }}
+          DIRECT_PORT: ${{ inputs.direct_port }}
         run: |
           case "$BASE_URL" in
             https://*) ;;
@@ -31,6 +37,10 @@ jobs:
           esac
           if [[ "$BASE_URL" == *\?* || "$BASE_URL" == *\#* ]]; then
             echo "::error::Provide an origin/base URL, not a URL with query or fragment."
+            exit 1
+          fi
+          if [ -n "$DIRECT_PORT" ] && ! [[ "$DIRECT_PORT" =~ ^[0-9]+$ && "$DIRECT_PORT" -ge 1 && "$DIRECT_PORT" -le 65535 ]]; then
+            echo "::error::direct_port must be empty or a TCP port between 1 and 65535."
             exit 1
           fi
       - name: Check API and database readiness
@@ -49,3 +59,42 @@ jobs:
           done
           echo "::error::Health check failed after bounded retries. Deployment must be investigated or rolled back."
           exit 1
+      - name: Verify ingress isolation (no direct API exposure)
+        env:
+          BASE_URL: ${{ inputs.base_url }}
+          DIRECT_PORT: ${{ inputs.direct_port }}
+        run: |
+          clean_url="${BASE_URL%/}"
+          authority="${clean_url#https://}"
+          authority="${authority%%/*}"
+          if [[ "$authority" == \[*\]* ]]; then
+            host="${authority%%]*}]"
+            rest="${authority#"$host"}"
+            url_port="${rest#:}"
+          else
+            host="${authority%%:*}"
+            url_port="${authority#"$host"}"
+            url_port="${url_port#:}"
+          fi
+          url_port="${url_port:-443}"
+
+          http_body="$(mktemp)"
+          trap 'rm -f -- "${http_body:-}"' EXIT
+          http_code="$(curl --silent --max-time 8 -o "$http_body" -w '%{http_code}' "http://${host}/api/health" || echo "000")"
+          if [[ "$http_code" =~ ^2 ]] || grep -q '"status"' "$http_body" 2>/dev/null; then
+            echo "::error::Plain HTTP reached the API directly (status $http_code); TLS ingress can be bypassed."
+            exit 1
+          fi
+          echo "Plain HTTP check passed (status: $http_code)."
+
+          if [ -n "$DIRECT_PORT" ] && [ "$DIRECT_PORT" != "$url_port" ]; then
+            for scheme in http https; do
+              probe_url="${scheme}://${host}:${DIRECT_PORT}/api/health"
+              code="$(curl --silent --insecure --max-time 5 -o "$http_body" -w '%{http_code}' "$probe_url" || echo "000")"
+              if [[ "$code" =~ ^2 ]] || grep -q '"status"' "$http_body" 2>/dev/null; then
+                echo "::error::Direct API listener is exposed at $probe_url (status $code); ingress and rate limits can be bypassed."
+                exit 1
+              fi
+              echo "Direct probe $probe_url blocked/unreachable as expected (status: $code)."
+            done
+          fi
