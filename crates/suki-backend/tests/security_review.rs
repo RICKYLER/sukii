@@ -1,5 +1,173 @@
-use std::path::PathBuf;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_CNF_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempCnfFile {
+    path: PathBuf,
+}
+
+impl TempCnfFile {
+    fn create(prefix: &str, contents: &str) -> Self {
+        let seq = TEMP_CNF_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("{prefix}-{}-{seq}.cnf", std::process::id()));
+
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+
+        let mut file = opts.open(&path).expect("create temporary cnf file");
+        let guard = Self { path };
+        file.write_all(contents.as_bytes())
+            .expect("write temporary cnf file");
+        file.sync_all().expect("sync temporary cnf file");
+        guard
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempCnfFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn quote_mysql_ident(ident: &str) -> String {
+    format!("`{}`", ident.replace('`', "``"))
+}
+
+async fn assert_test_database(pool: &sqlx::MySqlPool, expected_db_name: &str) {
+    let active_db: Option<String> = sqlx::query_scalar("SELECT DATABASE()")
+        .fetch_one(pool)
+        .await
+        .expect("query active database");
+    let active_db = active_db.expect("active database must be selected");
+    assert!(
+        active_db.ends_with("_test"),
+        "Test database must end in _test, got `{active_db}`"
+    );
+    assert_eq!(
+        active_db, expected_db_name,
+        "Connected database `{active_db}` did not match TEST_DATABASE_URL `{expected_db_name}`"
+    );
+}
+
+async fn reset_test_schema(pool: &sqlx::MySqlPool, expected_db_name: &str) {
+    assert_test_database(pool, expected_db_name).await;
+    let mut conn = pool.acquire().await.expect("acquire reset connection");
+
+    sqlx::query("SET FOREIGN_KEY_CHECKS = 0")
+        .execute(&mut *conn)
+        .await
+        .expect("disable foreign key checks");
+
+    let objects: Vec<(String, String)> = sqlx::query_as(
+        "SELECT CAST(TABLE_NAME AS CHAR), CAST(TABLE_TYPE AS CHAR) \
+         FROM information_schema.TABLES \
+         WHERE TABLE_SCHEMA = DATABASE()",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .expect("list schema tables and views");
+
+    for (name, table_type) in objects {
+        let quoted = quote_mysql_ident(&name);
+        let stmt = if table_type == "VIEW" {
+            format!("DROP VIEW IF EXISTS {quoted}")
+        } else {
+            format!("DROP TABLE IF EXISTS {quoted}")
+        };
+        sqlx::query(sqlx::AssertSqlSafe(stmt.clone()))
+            .execute(&mut *conn)
+            .await
+            .unwrap_or_else(|e| panic!("failed `{stmt}`: {e}"));
+    }
+
+    let routines: Vec<(String, String)> = sqlx::query_as(
+        "SELECT CAST(ROUTINE_NAME AS CHAR), CAST(ROUTINE_TYPE AS CHAR) \
+         FROM information_schema.ROUTINES \
+         WHERE ROUTINE_SCHEMA = DATABASE()",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .expect("list schema routines");
+
+    for (name, routine_type) in routines {
+        let quoted = quote_mysql_ident(&name);
+        let stmt = if routine_type == "FUNCTION" {
+            format!("DROP FUNCTION IF EXISTS {quoted}")
+        } else {
+            format!("DROP PROCEDURE IF EXISTS {quoted}")
+        };
+        sqlx::query(sqlx::AssertSqlSafe(stmt.clone()))
+            .execute(&mut *conn)
+            .await
+            .unwrap_or_else(|e| panic!("failed `{stmt}`: {e}"));
+    }
+
+    let events: Vec<String> = sqlx::query_scalar(
+        "SELECT CAST(EVENT_NAME AS CHAR) \
+         FROM information_schema.EVENTS \
+         WHERE EVENT_SCHEMA = DATABASE()",
+    )
+    .fetch_all(&mut *conn)
+    .await
+    .expect("list schema events");
+
+    for name in events {
+        let stmt = format!("DROP EVENT IF EXISTS {}", quote_mysql_ident(&name));
+        sqlx::query(sqlx::AssertSqlSafe(stmt.clone()))
+            .execute(&mut *conn)
+            .await
+            .unwrap_or_else(|e| panic!("failed `{stmt}`: {e}"));
+    }
+
+    sqlx::query("SET FOREIGN_KEY_CHECKS = 1")
+        .execute(&mut *conn)
+        .await
+        .expect("re-enable foreign key checks");
+}
+
+struct TestSchemaGuard<'a> {
+    rt: &'a tokio::runtime::Runtime,
+    pool: &'a sqlx::MySqlPool,
+    db_name: String,
+    active: bool,
+}
+
+impl<'a> TestSchemaGuard<'a> {
+    fn new(rt: &'a tokio::runtime::Runtime, pool: &'a sqlx::MySqlPool, db_name: &str) -> Self {
+        Self {
+            rt,
+            pool,
+            db_name: db_name.to_string(),
+            active: true,
+        }
+    }
+
+    fn defuse(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for TestSchemaGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            self.rt
+                .block_on(reset_test_schema(self.pool, &self.db_name));
+        }
+    }
+}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -72,19 +240,30 @@ fn security_review_script_validates_inputs_and_avoids_pii_columns() {
         String::from_utf8_lossy(&help.stderr)
     );
 
-    let temp_cnf = std::env::temp_dir().join(format!(
-        "suki-review-check-dummy-{}.cnf",
-        std::process::id()
-    ));
-    std::fs::write(&temp_cnf, "[client]\n").expect("write dummy cnf");
+    let temp_cnf = TempCnfFile::create("suki-review-check-dummy", "[client]\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(temp_cnf.path())
+            .expect("stat dummy cnf")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "temporary cnf must have mode 0600");
+    }
+    let temp_cnf_path = temp_cnf.path().to_path_buf();
 
     let bad_db = Command::new("bash")
         .arg(&script_path)
-        .env("MYSQL_CNF", &temp_cnf)
+        .env("MYSQL_CNF", temp_cnf.path())
         .env("DATABASE_NAME", "suki;DROP TABLE users")
         .output()
         .expect("execute invalid DATABASE_NAME check");
-    let _ = std::fs::remove_file(&temp_cnf);
+    drop(temp_cnf);
+    assert!(
+        !temp_cnf_path.exists(),
+        "temporary cnf must be deleted on drop"
+    );
 
     assert_eq!(bad_db.status.code(), Some(2));
     assert!(
@@ -110,15 +289,32 @@ fn security_review_script_detects_unsealed_integrity_rows_on_mariadb() {
     let host = parsed.host_str().unwrap_or("127.0.0.1");
     let port = parsed.port().unwrap_or(3306);
     let user = parsed.username();
-    let password = parsed.password().unwrap_or("");
+    let password = parsed.password();
     let db_name = parsed.path().trim_start_matches('/');
     assert!(!db_name.is_empty(), "database name missing in URL");
+    assert!(
+        db_name.ends_with("_test"),
+        "TEST_DATABASE_URL database must end in _test, got `{db_name}`"
+    );
+    assert!(
+        db_name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+        "TEST_DATABASE_URL database must match [a-zA-Z0-9_]+, got `{db_name}`"
+    );
 
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
     let pool = rt.block_on(async {
         let pool = sqlx::MySqlPool::connect(&database_url)
             .await
             .expect("connect MariaDB");
+        assert_test_database(&pool, db_name).await;
+        reset_test_schema(&pool, db_name).await;
+        pool
+    });
+    let mut schema_guard = TestSchemaGuard::new(&rt, &pool, db_name);
+
+    rt.block_on(async {
         sqlx::migrate!("./migrations")
             .run(&pool)
             .await
@@ -138,22 +334,22 @@ fn security_review_script_detects_unsealed_integrity_rows_on_mariadb() {
         .execute(&pool)
         .await
         .expect("insert synthetic admin");
-        pool
     });
 
-    let cnf_path =
-        std::env::temp_dir().join(format!("suki-review-live-{}.cnf", std::process::id()));
-    std::fs::write(
-        &cnf_path,
-        format!("[client]\nhost={host}\nport={port}\nuser={user}\npassword={password}\n"),
-    )
-    .expect("write live cnf");
+    let mut cnf_contents = format!("[client]\nhost={host}\nport={port}\n");
+    if !user.is_empty() {
+        cnf_contents.push_str(&format!("user={user}\n"));
+    }
+    if let Some(password) = password {
+        cnf_contents.push_str(&format!("password={password}\n"));
+    }
+    let cnf_file = TempCnfFile::create("suki-review-live", &cnf_contents);
 
     let script_path = review_script_path();
     let clean = Command::new("bash")
         .arg(&script_path)
         .arg("--strict")
-        .env("MYSQL_CNF", &cnf_path)
+        .env("MYSQL_CNF", cnf_file.path())
         .env("DATABASE_NAME", db_name)
         .output()
         .expect("run strict review check");
@@ -209,11 +405,11 @@ fn security_review_script_detects_unsealed_integrity_rows_on_mariadb() {
     let failed = Command::new("bash")
         .arg(&script_path)
         .arg("--strict")
-        .env("MYSQL_CNF", &cnf_path)
+        .env("MYSQL_CNF", cnf_file.path())
         .env("DATABASE_NAME", db_name)
         .output()
         .expect("run strict review check expecting failure");
-    let _ = std::fs::remove_file(&cnf_path);
+    drop(cnf_file);
 
     assert_eq!(failed.status.code(), Some(1));
     assert!(
@@ -221,4 +417,7 @@ fn security_review_script_detects_unsealed_integrity_rows_on_mariadb() {
         "expected unsealed order_integrity failure, got: {}",
         String::from_utf8_lossy(&failed.stderr)
     );
+
+    rt.block_on(reset_test_schema(&pool, db_name));
+    schema_guard.defuse();
 }

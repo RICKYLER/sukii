@@ -12,7 +12,7 @@ Never commit secrets, access/refresh tokens, private keys, personal contact deta
 |---|---|---|---|---|
 | **Weekly** | Operational alerts, pending payments/refunds backlog, recent audit events, CI dependency/container security scans, nightly backup completion | Operations Lead (Primary Admin) | Security & Platform Maintainer | Weekly operational check note + CI/backup status |
 | **Monthly** | Admin/vendor/courier access review, payment & settlement reconciliation, encrypted backup restore drill, `audit_logs` & `order_integrity` verification | Security & Platform Maintainer | Operations Lead / Database & Infrastructure Maintainer | Sanitized `security-review-check.sh --strict` summary + `restore-test.sh` pass record |
-| **Quarterly** (and on staff departure or infra change) | Secrets & key custody/rotation review, TLS/Nginx ingress exposure, `TRUSTED_PROXY_IPS`, runtime vs migration DB privileges, R2 private bucket ACLs, branch protection | Database & Infrastructure Maintainer | Security & Platform Maintainer | Sanitized `check-ingress-exposure.sh` output + provider/config sign-off |
+| **Quarterly** (and on staff departure or infra change) | Secrets & key custody/rotation review, TLS/Nginx ingress exposure, `TRUSTED_PROXY_IPS`, DB privilege scoping (API, audit, backup/restore), R2 private bucket ACLs, branch protection | Database & Infrastructure Maintainer | Security & Platform Maintainer | Sanitized `check-ingress-exposure.sh` output + provider/config sign-off |
 | **Annual** (and pre-launch) | Independent penetration test (`#86`) and full recovery exercise | Security & Platform Maintainer | Project Owner | External test report & remediation tracker |
 
 An owner must not be the sole reviewer for changes they introduced when a backup reviewer is available. Any high-severity anomaly or missed control blocks release promotion until investigated and tracked with a remediation owner and target date.
@@ -41,7 +41,8 @@ Goal: ensure only authorized, active personnel and approved market partners reta
 Goal: verify least-privilege boundaries, secret custody, network isolation, and CI supply-chain scanning remain intact.
 
 1. **Secret inventory & rotation**:
-   - Confirm `DATABASE_URL` (runtime-only, no DDL privileges), `SUKI_INTEGRITY_KEY`, `DATA_ENCRYPTION_KEY`, `SESSION_SIGNING_KEY`, OAuth secrets, and Cloudflare R2 credentials are supplied exclusively by the protected host/secrets manager (never committed in `.env` examples or logs), with host `.env` permissions `0600`.
+   - Confirm `DATABASE_URL`, `SUKI_INTEGRITY_KEY`, `DATA_ENCRYPTION_KEY`, `SESSION_SIGNING_KEY`, OAuth secrets, and Cloudflare R2 credentials are supplied exclusively by the protected host/secrets manager (never committed in `.env` examples or logs), with host `.env` permissions `0600`.
+   - **Current `DATABASE_URL` privilege requirement**: because `suki-api` runs `sqlx::migrate!("./migrations")` on every startup (`crates/suki-backend/src/main.rs`, documented in [PRODUCTION_DEPLOYMENT.md §12](./PRODUCTION_DEPLOYMENT.md)), the `DATABASE_URL` account requires schema-migration (DDL) privileges on the Suki database in addition to DML access. Do **not** revoke DDL privileges from `DATABASE_URL` until a separate migration deployment path is implemented, or the next API restart will fail. Verify instead that `DATABASE_URL` is scoped strictly to the Suki schema (no global or cross-database grants), while `security-review-check.sh` uses a separate read-only account and backups/restores use dedicated backup/restore accounts.
    - Confirm bootstrap admin environment variables are removed after initial setup ([PRODUCTION_DEPLOYMENT.md §8](./PRODUCTION_DEPLOYMENT.md)).
    - Verify the private `age` backup decryption identity (`suki-backup.agekey`) remains offline or in an isolated recovery vault — never on the production host — while only `AGE_RECIPIENT` resides on the backup host.
    - Verify Google Routes API key restrictions (server IP restriction + Routes API only).
@@ -49,7 +50,7 @@ Goal: verify least-privilege boundaries, secret custody, network isolation, and 
 2. **Ingress, TLS, and runtime hardening**:
    - Run `crates/suki-backend/scripts/check-ingress-exposure.sh --https-url https://<domain>` and `--local` (or run the `Post-deployment smoke checks` GitHub Actions workflow) to verify HTTPS-only ingress, TLS certificate validity/renewal, and loopback binding (`BIND_ADDR=127.0.0.1:8080`, `COOKIE_SECURE=true`, explicit HTTPS `APP_ORIGIN`).
    - Validate Nginx configuration (`nginx -t`) and confirm `limit_req_zone` / upload size limits and `X-Real-IP` overwrite behavior match `TRUSTED_PROXY_IPS`.
-   - Confirm MariaDB listens on loopback/private interface only and runtime vs migration database accounts remain separated.
+   - Confirm MariaDB listens on loopback/private interface only, `DATABASE_URL` is scoped to the Suki schema only (until runtime/migration privilege separation is implemented), and read-only audit (`security-review-check.sh`) and backup/restore accounts remain separated.
    - Confirm Cloudflare R2 buckets storing private evidence/media deny anonymous public reads and no public fallback exists.
 3. **CI & dependency scanning**:
    - Review weekly scheduled runs of `.github/workflows/security.yml` (`cargo audit` and Trivy repository/image scans), Dependabot PRs, and GitHub `main` branch protection / required status checks ([CI_CD.md](./CI_CD.md)).
