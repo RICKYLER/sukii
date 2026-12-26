@@ -5,6 +5,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '0 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -22,13 +24,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
       - name: Install pinned Rust toolchain
         run: rustup show
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+      - name: Verify Cargo.lock is present
+        run: test -f Cargo.lock
+      - name: Install pinned cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Audit locked dependencies
+        id: audit-gate
         run: cargo audit
+      - name: Publish audit summary
+        if: always() && (steps.audit-gate.outcome == 'success' || steps.audit-gate.outcome == 'failure')
+        env:
+          OUTCOME: ${{ steps.audit-gate.outcome }}
+        run: |
+          {
+            echo "### Rust dependency audit (\`cargo audit\`)"
+            echo "- Outcome: \`$OUTCOME\`"
+            echo "- Scope: workspace \`Cargo.lock\`"
+            echo "- Remediation SLA & owner policy: \`docs/SECURITY_SCANNING.md\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   filesystem:
     name: Repository and Dockerfile scan
@@ -38,10 +54,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
       - name: Check repository for high and critical findings
         id: filesystem-gate
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -50,36 +66,57 @@ jobs:
           exit-code: '1'
       - name: Generate repository scan report
         if: ${{ !cancelled() && (steps.filesystem-gate.outcome == 'success' || steps.filesystem-gate.outcome == 'failure') }}
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           scan-type: fs
           scan-ref: .
           scanners: vuln,misconfig,secret
           severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
           exit-code: '0'
           format: sarif
           output: trivy-fs.sarif
       - name: Upload filesystem scan results
         if: always() && hashFiles('trivy-fs.sarif') != ''
-        uses: github/codeql-action/upload-sarif@7bac640ac6f64ac363059485c29a32930e1abf66
+        uses: github/codeql-action/upload-sarif@7bac640ac6f64ac363059485c29a32930e1abf66 # v3
         with:
           sarif_file: trivy-fs.sarif
+          category: trivy-fs
 
   container:
     name: Build and scan backend image
     permissions:
       contents: read
+      security-events: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
       - name: Build image without publishing
-        run: docker build --pull --tag suki-backend:ci --file Dockerfile .
-      - name: Scan backend image
-        uses: aquasecurity/trivy-action@v0.36.0
+        run: docker build --pull --no-cache --tag suki-backend:ci --file Dockerfile .
+      - name: Scan backend image for fixable high and critical findings
+        id: container-gate
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           image-ref: suki-backend:ci
-          scanners: vuln
+          scanners: vuln,secret
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+      - name: Generate container scan report (including unfixed findings)
+        if: ${{ !cancelled() && (steps.container-gate.outcome == 'success' || steps.container-gate.outcome == 'failure') }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          image-ref: suki-backend:ci
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          exit-code: '0'
+          format: sarif
+          output: trivy-image.sarif
+      - name: Upload container scan results
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@7bac640ac6f64ac363059485c29a32930e1abf66 # v3
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image

@@ -30,6 +30,8 @@ This checklist records deployment controls that cannot be proven by repository t
 
 Record only non-secret evidence: provider setting names, review date, reviewer, sanitized TLS/HTTP test results, observed proxy peer IPs (if policy permits), and database network/access policy references. Keep screenshots or provider exports in the organization's restricted operational records, not in public repository issues.
 
+For continuous dependency, repository, and container vulnerability scanning SLAs, ownership, and release-digest verification, follow [docs/SECURITY_SCANNING.md](./SECURITY_SCANNING.md).
+
 ## Current status
 
 Repository startup validation and unit tests can prove the application rejects unsafe release origin/cookie configuration. They cannot prove live TLS, ingress routing, private database networking, secret-store permissions, or provider-side access policies. Those remain deployment verification tasks until reviewed against the actual production environment.

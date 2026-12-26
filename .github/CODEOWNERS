@@ -1,0 +1,8 @@
+# Code owners for security scanning, dependency updates, and release pipelines.
+/.github/workflows/ @rjaysolamo
+/.github/dependabot.yml @rjaysolamo
+/Dockerfile @rjaysolamo
+/Cargo.toml @rjaysolamo
+/Cargo.lock @rjaysolamo
+/docs/SECURITY_SCANNING.md @rjaysolamo
+/docs/CI_CD.md @rjaysolamo

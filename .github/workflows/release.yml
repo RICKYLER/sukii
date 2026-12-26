@@ -14,7 +14,6 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
 
 jobs:
   validate:
@@ -35,42 +34,112 @@ jobs:
     if: ${{ always() && needs.validate.result == 'success' && needs.security.result == 'success' }}
     name: Build and publish backend image
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
+      security-events: write
     steps:
       - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.4.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Normalize lowercase OCI image name
+        id: repo
+        run: |
+          echo "image=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
       - name: Generate image tags and labels
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@c1e51972afc2121e065aed6d45c65596fe445f3f # v5.8.0
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ steps.repo.outputs.image }}
           tags: |
             type=ref,event=tag
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
-      - name: Build and publish
-        uses: docker/build-push-action@v7
+      - name: Build and push release digest without stale OS cache
+        id: build
+        uses: docker/build-push-action@ca877d9245402d1537745e0e356eab47c3520991 # v6.18.0
         with:
           context: .
           file: ./Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          pull: true
+          no-cache: true
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=backend-release
-          cache-to: type=gha,mode=max,scope=backend-release
+          outputs: type=image,push=true,push-by-digest=true,name=${{ steps.repo.outputs.image }}
           provenance: mode=max
           sbom: true
+
+      - name: Scan published release digest before tagging
+        id: release-scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          scan-type: image
+          image-ref: ${{ steps.repo.outputs.image }}@${{ steps.build.outputs.digest }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Generate release artifact scan report
+        if: ${{ !cancelled() && (steps.release-scan.outcome == 'success' || steps.release-scan.outcome == 'failure') }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        env:
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          scan-type: image
+          image-ref: ${{ steps.repo.outputs.image }}@${{ steps.build.outputs.digest }}
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          exit-code: '0'
+          format: sarif
+          output: trivy-release-image.sarif
+
+      - name: Upload release artifact scan results
+        if: always() && hashFiles('trivy-release-image.sarif') != ''
+        uses: github/codeql-action/upload-sarif@7bac640ac6f64ac363059485c29a32930e1abf66 # v3
+        with:
+          sarif_file: trivy-release-image.sarif
+          category: trivy-release-image
+
+      - name: Promote verified release digest to tags
+        env:
+          IMAGE_REPO: ${{ steps.repo.outputs.image }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: Expected valid sha256 digest from build output, got '$IMAGE_DIGEST'." >&2
+            exit 1
+          fi
+          tag_args=()
+          while IFS= read -r tag; do
+            [[ -n "$tag" ]] && tag_args+=(--tag "$tag")
+          done <<< "$IMAGE_TAGS"
+          if [[ "${#tag_args[@]}" -eq 0 ]]; then
+            echo "ERROR: No release tags generated for promotion." >&2
+            exit 1
+          fi
+          docker buildx imagetools create "${tag_args[@]}" "${IMAGE_REPO}@${IMAGE_DIGEST}"
+          {
+            echo "### Release artifact verification"
+            echo "- Digest: \`${IMAGE_REPO}@${IMAGE_DIGEST}\`"
+            echo "- Promoted tags: $(printf '%s' "$IMAGE_TAGS" | tr '\n' ' ')"
+            echo "- Provenance & SBOM: attached via BuildKit"
+          } >> "$GITHUB_STEP_SUMMARY"
