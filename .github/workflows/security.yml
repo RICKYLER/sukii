@@ -6,11 +6,10 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '0 2 * * 1'
+    - cron: '0 2 * * *'
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: read
 
 concurrency:
@@ -28,17 +27,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
       - name: Install pinned Rust toolchain
         run: rustup show
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+      - name: Verify Cargo.lock is present
+        run: test -f Cargo.lock
+      - name: Install pinned cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Audit locked dependencies
+        id: audit-gate
         run: cargo audit
+      - name: Publish audit summary
+        if: always() && (steps.audit-gate.outcome == 'success' || steps.audit-gate.outcome == 'failure')
+        env:
+          OUTCOME: ${{ steps.audit-gate.outcome }}
+        run: |
+          {
+            echo "### Rust dependency audit (\`cargo audit\`)"
+            echo "- Outcome: \`$OUTCOME\`"
+            echo "- Scope: workspace \`Cargo.lock\`"
+            echo "- Remediation SLA & owner policy: \`docs/SECURITY_SCANNING.md\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   filesystem:
     name: Repository and Dockerfile scan
     permissions:
-      actions: read
       contents: read
-      security-events: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -60,6 +71,7 @@ jobs:
           scan-ref: .
           scanners: vuln,misconfig,secret
           severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
           exit-code: '0'
           format: sarif
           output: trivy-fs.sarif
@@ -81,12 +93,32 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
       - name: Build image without publishing
-        run: docker build --pull --tag suki-backend:ci --file Dockerfile .
-      - name: Scan backend image
+        run: docker build --pull --no-cache --tag suki-backend:ci --file Dockerfile .
+      - name: Scan backend image for fixable high and critical findings
+        id: container-gate
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           image-ref: suki-backend:ci
-          scanners: vuln
+          scanners: vuln,secret
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+      - name: Generate container scan report (including unfixed findings)
+        if: ${{ !cancelled() && (steps.container-gate.outcome == 'success' || steps.container-gate.outcome == 'failure') }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          image-ref: suki-backend:ci
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          limit-severities-for-sarif: true
+          exit-code: '0'
+          format: sarif
+          output: trivy-image.sarif
+      - name: Upload container scan report
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: trivy-container-sarif
+          path: trivy-image.sarif
+          if-no-files-found: ignore
+          retention-days: 14

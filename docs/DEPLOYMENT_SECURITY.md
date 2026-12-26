@@ -32,6 +32,8 @@ Record only non-secret evidence: provider setting names, review date, reviewer, 
 
 For ongoing post-launch review cadence, owners, and evidence tracking across access, secrets, infrastructure, payment controls, backups, and audit logs, follow [docs/RECURRING_SECURITY_REVIEWS.md](./RECURRING_SECURITY_REVIEWS.md).
 
+For continuous dependency, repository, and container vulnerability scanning SLAs, ownership, and release-digest verification, follow [docs/SECURITY_SCANNING.md](./SECURITY_SCANNING.md).
+
 ## Current status
 
 Repository startup validation and unit tests can prove the application rejects unsafe release origin/cookie configuration. They cannot prove live TLS, ingress routing, private database networking, secret-store permissions, or provider-side access policies. Those remain deployment verification tasks until reviewed against the actual production environment.
