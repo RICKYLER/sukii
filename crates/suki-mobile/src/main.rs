@@ -2,6 +2,7 @@ mod account;
 mod api;
 mod checkout;
 mod gps;
+mod icons;
 mod map;
 mod market;
 mod orders;
@@ -459,7 +460,16 @@ fn App() -> Element {
     } else {
         page_title(page, active.as_deref())
     };
-    let basket_count = state.basket.read().len();
+    let basket_lines = state.basket.read();
+    let basket_count = basket_lines.len();
+    let basket_subtotal = basket_lines.iter().try_fold(0_i64, |acc, line| {
+        acc.checked_add(suki_shared::pricing::cost(
+            line.price_centavos,
+            line.quantity_milli,
+        )?)
+    });
+    drop(basket_lines);
+    let favorites_count = state.favorites.read().len();
     let account = (state.account)();
     let customer = account.as_ref().is_none_or(|a| a.has_role(Role::Customer));
     let admin_access = (state.admin_access)();
@@ -512,22 +522,43 @@ fn App() -> Element {
                 onclick: move |_| navigate_home(state),
                 img { class: "brand-logo", src: asset!("/assets/suki-logo.png"), alt: "Suki" }
                 if is_rider_session {
-                    small { "SUKI DISPATCH · RIDER" }
+                    span { class: "brand-copy",
+                        strong { "Suki" }
+                        small { "SUKI DISPATCH · RIDER" }
+                    }
                 } else if is_vendor_session {
-                    small { "SUKI STALL · VENDOR" }
+                    span { class: "brand-copy",
+                        strong { "Suki" }
+                        small { "SUKI STALL · VENDOR" }
+                    }
                 } else {
-                    small { "YOUR DAVAO MARKET" }
+                    span { class: "brand-copy",
+                        strong { "Suki" span { class: "brand-dot", "." } }
+                        small { "BANKEROHAN · DAVAO" }
+                    }
                 }
             }
             div { class: "header-actions",
+                if account.is_some() && (state.live_connected)() {
+                    span { class: "live-pill", title: "Live updates connected",
+                        span { class: "live-dot" }
+                        "Live"
+                    }
+                }
                 if customer {
                     button {
                         r#type: "button",
-                        class: "basket-shortcut",
+                        class: if basket_count > 0 { "basket-shortcut has-items" } else { "basket-shortcut" },
                         aria_label: "Open basket, {basket_count} items",
                         aria_current: (page == Page::Basket).then_some("page"),
                         onclick: move |_| navigate(state, Page::Basket, None),
-                        svg { view_box: "0 0 24 24", path { d: "M4 9h16l-1 11H5L4 9zM8 9V7a4 4 0 0 1 8 0v2" } } " Basket" if basket_count > 0 { b { "{basket_count}" } }
+                        icons::BasketIcon {}
+                        if let Some(sub) = basket_subtotal.filter(|_| basket_count > 0) {
+                            span { class: "tnum", "{suki_shared::pricing::peso(sub)}" }
+                        } else {
+                            span { "Basket" }
+                        }
+                        if basket_count > 0 { b { "{basket_count}" } }
                     }
                 } else {
                     button { r#type: "button", class: "quiet", onclick: move |_| navigate(state, Page::Account, None), "Account" }
@@ -616,7 +647,11 @@ fn App() -> Element {
                     svg { view_box: "0 0 24 24", path { d: "M3 10h18M5 10v10h14V10M4 10l2-6h12l2 6M9 20v-6h6v6" } } span { "Market" }
                 }
                 button { aria_current: if page == Page::Favorites { "page" }, onclick: move |_| navigate(state, Page::Favorites, None),
-                    svg { view_box: "0 0 24 24", path { d: "M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.65-7 10-7 10z" } } span { "Favorites" }
+                    span { class: "nav-icon-wrap",
+                        svg { view_box: "0 0 24 24", path { d: "M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.65-7 10-7 10z" } }
+                        if favorites_count > 0 { span { class: "nav-dot", aria_hidden: "true" } }
+                    }
+                    span { "Favorites" }
                 }
             } else if dashboard {
                 button { aria_current: if page == Page::Dashboard { "page" }, onclick: move |_| navigate(state, Page::Dashboard, None),
