@@ -47,20 +47,20 @@ pub fn Market(favorites_only: bool) -> Element {
                     h2 { if favorites_only { "Your favorites" } else { "What’s on your list?" } }
                 }
                 if !favorites_only {
-                    button { class: "favorites-link", onclick: move |_| crate::navigate(state, Page::Favorites, None), "♡  Favorites" }
+                    button { r#type: "button", class: "favorites-link", onclick: move |_| crate::navigate(state, Page::Favorites, None), "♡  Favorites" }
                 } else {
-                    button { class: "quiet", onclick: move |_| crate::navigate(state, Page::Market, None), "← Market" }
+                    button { r#type: "button", class: "quiet", onclick: move |_| crate::navigate(state, Page::Market, None), "← Market" }
                 }
             }
             div { class: "search-row",
                 span { class: "search-icon", aria_hidden: "true", "⌕" }
                 input { r#type: "search", aria_label: "Search products", placeholder: "Search produce, stalls and more", value: "{chosen.search}", oninput: move |e| filter.write().search = e.value() }
-                button { class: "filter-button", aria_expanded: drawer(), onclick: move |_| drawer.toggle(), "Filters" }
+                button { r#type: "button", class: "filter-button", aria_expanded: drawer(), onclick: move |_| drawer.toggle(), "Filters" }
             }
             if !favorites_only {
                 div { class: "section-heading", h3 { "Explore the market" } span { "Browse by category" } }
                 div { class: "category-list", aria_label: "Product categories",
-                    button { class: if chosen.category.is_none() { "category active" } else { "category" }, onclick: move |_| filter.write().category = None,
+                    button { r#type: "button", class: if chosen.category.is_none() { "category active" } else { "category" }, onclick: move |_| filter.write().category = None,
                         span { class: "category-icon", "✳" } span { "All finds" }
                     }
                     for category in state.categories.read().iter().cloned() {
@@ -68,7 +68,7 @@ pub fn Market(favorites_only: bool) -> Element {
                             let selected = chosen.category.as_deref() == Some(category.as_str());
                             let icon = category_icon(&category);
                             let category_value = category.clone();
-                            rsx! { button { key: "{category}", class: if selected { "category active" } else { "category" },
+                            rsx! { button { key: "{category}", r#type: "button", class: if selected { "category active" } else { "category" },
                                 onclick: move |_| filter.write().category = Some(category_value.clone()),
                                 span { class: "category-icon", "{icon}" } span { "{category}" }
                             } }
@@ -95,7 +95,7 @@ pub fn Market(favorites_only: bool) -> Element {
                 }
             }
             div { class: "section-heading picks-heading", h3 { if favorites_only { "Saved picks" } else { "Fresh from the stalls" } }
-                button { class: "quiet refresh-link", disabled: refreshing(), onclick: move |_| {
+                button { r#type: "button", class: "quiet refresh-link", disabled: refreshing(), onclick: move |_| {
                     let Some(lease) = BusyLease::try_enter(refreshing) else { return; };
                     let api = api.clone();
                     spawn(async move {
@@ -291,7 +291,7 @@ fn ProductCard(product: Product) -> Element {
                 if let Some(label) = suki_shared::catalog::photo_freshness(product.photos_updated_at, crate::now()) {
                     span { class: "photo-chip", "{label}" if product.photo_count > 1 { " · {product.photo_count} photos" } }
                 }
-                button { class: "heart", aria_pressed: favorite,
+                button { r#type: "button", class: "heart", aria_pressed: favorite,
                     aria_label: if favorite { "Remove {product.name} from favorites" } else { "Save {product.name} to favorites" },
                     onclick: move |_| {
                         let mut favorites = state.favorites.write();
@@ -311,7 +311,7 @@ fn ProductCard(product: Product) -> Element {
 
                 div { class: "line",
                     span { strong { class: "tnum", "{peso(price)}" } small { class: "muted", " / {product.unit}" } }
-                    button { class: "primary", disabled: !product.available || state.pending.read().is_some(),
+                    button { r#type: "button", class: "primary", disabled: !product.available || state.pending.read().is_some(),
                         aria_label: "Add {product.name} to basket",
                         onclick: move |_| {
                             let has_other_vendor = state.basket.read().iter().any(|item| {

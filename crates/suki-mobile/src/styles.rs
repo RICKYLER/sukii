@@ -810,6 +810,15 @@ summary{cursor:pointer;font-weight:700}
 html:has(.splash-overlay),body:has(.splash-overlay){
   overflow:hidden;
 }
+.restore-quiet{
+  min-height:100dvh;
+  display:grid;
+  place-items:center;
+  padding:1.5rem;
+  color:var(--muted);
+  font-size:.9rem;
+  font-weight:600;
+}
 .splash-overlay{
   position:fixed;
   inset:0;
