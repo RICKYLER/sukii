@@ -261,7 +261,8 @@ fn main() {
 fn App() -> Element {
     let api = use_hook(Api::new);
     let mut restoring = use_signal(|| true);
-    let mut splash_phase = use_signal(|| splash::SplashPhase::AerialZoom);
+    let initial_splash = use_hook(splash::claim_initial_phase);
+    let mut splash_phase = use_signal(move || initial_splash);
     let mut splash_skipped = use_signal(|| false);
     let mut splash_slow = use_signal(|| false);
     let initial_path = use_hook(initial_browser_path);
@@ -333,6 +334,9 @@ fn App() -> Element {
         }
     });
     use_future(move || async move {
+        if initial_splash == splash::SplashPhase::Done {
+            return;
+        }
         let mut elapsed_ms: u32 = 0;
         loop {
             let is_restoring = *restoring.peek();
@@ -491,6 +495,9 @@ fn App() -> Element {
                     }
                 },
             }
+        }
+        if is_restoring && !current_splash.is_visible() {
+            main { class: "restore-quiet", role: "status", "Loading Suki…" }
         }
         if !is_restoring {
         div {

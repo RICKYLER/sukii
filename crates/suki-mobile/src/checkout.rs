@@ -114,7 +114,7 @@ pub fn Basket() -> Element {
                     span { class: "empty-icon", "▱" }
                     h2 { "Your basket is empty" }
                     p { "Explore fresh produce, seafood, and pantry staples from Davao stalls." }
-                    button { class: "primary", onclick: move |_| crate::navigate(state, Page::Market, None), "Browse the market" }
+                    button { r#type: "button", class: "primary", onclick: move |_| crate::navigate(state, Page::Market, None), "Browse the market" }
                 }
             } else {
                 div { class: "checkout-grid",
@@ -167,7 +167,7 @@ pub fn Basket() -> Element {
                                 p { class: "eyebrow", "READY TO ORDER?" }
                                 h2 { "Sign in to check out" }
                                 p { class: "muted", "Save delivery addresses, get live quotes, and track your rider." }
-                                button { class: "primary", style: "width: 100%;", onclick: move |_| crate::navigate(state, Page::Account, None), "Sign in to check out" }
+                                button { r#type: "button", class: "primary", style: "width: 100%;", onclick: move |_| crate::navigate(state, Page::Account, None), "Sign in to check out" }
                             }
                         } else if !customer {
                             section { class: "panel", p { "Checkout is available to customer accounts." } }
@@ -314,7 +314,7 @@ pub fn Basket() -> Element {
                                     }
                                 }
                                 if !(error)().is_empty() { p { role: "alert", "{error}" } }
-                                button { class: "primary", style: "width: 100%; margin-top: .5rem;", disabled: busy() || (pending.is_none() && !can_checkout),
+                                button { r#type: "button", class: "primary", style: "width: 100%; margin-top: .5rem;", disabled: busy() || (pending.is_none() && !can_checkout),
                                     onclick: move |_| {
                                         let request = if let Some(existing) = (state.pending)() {
                                             existing
@@ -432,13 +432,13 @@ fn BasketRow(line: BasketLine, editable: bool) -> Element {
             div { class: "line",
                 span { "{line.quantity_milli / 1000} {unit} · {peso(line.price_centavos)} each" }
                 div { class: "actions",
-                    button { disabled: !editable || line.quantity_milli <= 1000, aria_label: "Decrease {name} quantity", onclick: move |_| quantity(&mut state, id, -1000), "−" }
-                    button { disabled: !editable || line.quantity_milli >= MAX_QUANTITY_MILLI, aria_label: "Increase {name} quantity", onclick: move |_| quantity(&mut state, id, 1000), "+" }
-                    button { disabled: !editable, class: "quiet", onclick: move |_| state.basket.write().retain(|v| v.product_id != id), "Remove" }
+                    button { r#type: "button", disabled: !editable || line.quantity_milli <= 1000, aria_label: "Decrease {name} quantity", onclick: move |_| quantity(&mut state, id, -1000), "−" }
+                    button { r#type: "button", disabled: !editable || line.quantity_milli >= MAX_QUANTITY_MILLI, aria_label: "Increase {name} quantity", onclick: move |_| quantity(&mut state, id, 1000), "+" }
+                    button { r#type: "button", disabled: !editable, class: "quiet", onclick: move |_| state.basket.write().retain(|v| v.product_id != id), "Remove" }
                 }
             }
             if let Some(new_price) = new_price {
-                button { disabled: !editable,
+                button { r#type: "button", disabled: !editable,
                     onclick: move |_| {
                         if let Some(v) = state.basket.write().iter_mut().find(|v| v.product_id == id) {
                             v.price_centavos = new_price;
