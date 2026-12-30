@@ -88,6 +88,11 @@ impl SplashPhase {
     }
 }
 
+/// Keeps the underlying app shell out of keyboard focus and assistive tech while the splash covers it.
+pub(crate) fn shell_should_be_inert(phase: SplashPhase) -> bool {
+    phase.is_visible()
+}
+
 /// Pure deterministic transition rule for the splash phase state machine.
 pub(crate) fn phase_for_elapsed(
     elapsed_ms: u32,
@@ -1513,9 +1518,17 @@ pub fn SplashScreen(
             role: "status",
             aria_live: "polite",
             aria_label: "Opening Suki Davao",
+            tabindex: can_skip.then_some("0"),
             style: "{stage_style}",
             onclick: move |_| {
                 if can_skip {
+                    onskip.call(());
+                }
+            },
+            onkeydown: move |evt| {
+                if can_skip
+                    && (evt.key() == Key::Enter || evt.key() == Key::Character(" ".to_string()))
+                {
                     onskip.call(());
                 }
             },
@@ -3389,6 +3402,23 @@ mod tests {
         assert!(!show_slow_network_hint(2_000, true));
         assert!(show_slow_network_hint(SLOW_NETWORK_HINT_MS, true));
         assert!(!show_slow_network_hint(SLOW_NETWORK_HINT_MS + 1_000, false));
+
+        for visible in [
+            SplashPhase::AerialZoom,
+            SplashPhase::MountAndReveal,
+            SplashPhase::Cruising,
+            SplashPhase::Delivered,
+            SplashPhase::Exiting,
+        ] {
+            assert!(
+                shell_should_be_inert(visible),
+                "app shell must stay inert while splash phase {visible:?} covers the viewport"
+            );
+        }
+        assert!(
+            !shell_should_be_inert(SplashPhase::Done),
+            "app shell must become interactive once splash reaches Done"
+        );
     }
 
     #[test]

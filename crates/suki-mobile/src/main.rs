@@ -447,6 +447,7 @@ fn App() -> Element {
     });
     let is_restoring = restoring();
     let current_splash = splash_phase();
+    let splash_blocks_shell = splash::shell_should_be_inert(current_splash);
     let page = (state.page)();
     let active = (state.active_order)();
     let title = if is_restoring {
@@ -492,7 +493,10 @@ fn App() -> Element {
             }
         }
         if !is_restoring {
-        div { class: "{shell_cls}",
+        div {
+            class: "{shell_cls}",
+            inert: splash_blocks_shell.then_some(""),
+            aria_hidden: splash_blocks_shell.then_some("true"),
         header {
             button {
                 r#type: "button",
