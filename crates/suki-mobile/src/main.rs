@@ -7,6 +7,7 @@ mod market;
 mod orders;
 mod resilience;
 mod rider;
+mod splash;
 mod staff;
 mod styles;
 mod tracking;
@@ -260,6 +261,9 @@ fn main() {
 fn App() -> Element {
     let api = use_hook(Api::new);
     let mut restoring = use_signal(|| true);
+    let mut splash_phase = use_signal(|| splash::SplashPhase::AerialZoom);
+    let mut splash_skipped = use_signal(|| false);
+    let mut splash_slow = use_signal(|| false);
     let initial_path = use_hook(initial_browser_path);
     let (initial_page, initial_order) = parse_path(&initial_path);
     let mut state = State {
@@ -326,6 +330,29 @@ fn App() -> Element {
             }
             restoring.set(false);
             refresh_catalog(&api, state).await;
+        }
+    });
+    use_future(move || async move {
+        let mut elapsed_ms: u32 = 0;
+        loop {
+            let is_restoring = *restoring.peek();
+            let skipped = *splash_skipped.peek();
+            let next =
+                splash::phase_for_elapsed(elapsed_ms, is_restoring, skipped, splash::MIN_HOLD_MS);
+            if *splash_phase.peek() != next {
+                splash_phase.set(next);
+            }
+            let slow = splash::show_slow_network_hint(elapsed_ms, is_restoring);
+            if *splash_slow.peek() != slow {
+                splash_slow.set(slow);
+            }
+            if next == splash::SplashPhase::Exiting {
+                api::delay(splash::EXIT_FADE_MS).await;
+                splash_phase.set(splash::SplashPhase::Done);
+                break;
+            }
+            api::delay(splash::PHASE_TICK_MS).await;
+            elapsed_ms = elapsed_ms.saturating_add(splash::PHASE_TICK_MS);
         }
     });
     #[cfg(target_arch = "wasm32")]
@@ -418,11 +445,15 @@ fn App() -> Element {
             });
         }
     });
-    if restoring() {
-        return rsx! { main { role: "status", "Opening Suki…" } };
-    }
+    let is_restoring = restoring();
+    let current_splash = splash_phase();
     let page = (state.page)();
     let active = (state.active_order)();
+    let title = if is_restoring {
+        "Suki Davao"
+    } else {
+        page_title(page, active.as_deref())
+    };
     let basket_count = state.basket.read().len();
     let account = (state.account)();
     let customer = account.as_ref().is_none_or(|a| a.has_role(Role::Customer));
@@ -444,11 +475,23 @@ fn App() -> Element {
     } else {
         "app-shell"
     };
-    let title = page_title(page, active.as_deref());
     rsx! {
         document::Title { "{title}" }
         document::Link { rel: "icon", r#type: "image/png", href: asset!("/assets/suki-icon.png") }
         style { {styles::STYLESHEET} }
+        if current_splash.is_visible() {
+            splash::SplashScreen {
+                phase: current_splash,
+                restoring: is_restoring,
+                slow_network: is_restoring && splash_slow(),
+                onskip: move |_| {
+                    if !*restoring.peek() {
+                        splash_skipped.set(true);
+                    }
+                },
+            }
+        }
+        if !is_restoring {
         div { class: "{shell_cls}",
         header {
             button {
@@ -580,6 +623,7 @@ fn App() -> Element {
             button { aria_current: if page == Page::Account { "page" }, onclick: move |_| navigate(state, Page::Account, None),
                 svg { view_box: "0 0 24 24", path { d: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0" } } span { "Account" }
             }
+        }
         }
         }
     }

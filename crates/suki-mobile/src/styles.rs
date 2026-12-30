@@ -805,6 +805,400 @@ summary{cursor:pointer;font-weight:700}
 .vendor-m-editor{display:grid;gap:.7rem}
 .vendor-m-confirm{display:grid;gap:.65rem;padding-top:.5rem;border-top:1px solid var(--border)}
 "#,
+    // Pure-Rust 3D Realistic Isometric Startup Splash Screen (Market Pickup -> Cruise -> Home Delivery)
+    r#"
+html:has(.splash-overlay),body:has(.splash-overlay){
+  overflow:hidden;
+}
+.splash-overlay{
+  position:fixed;
+  inset:0;
+  z-index:40;
+  width:100%;
+  height:100%;
+  height:100dvh;
+  overflow:hidden;
+  background:#1d1924;
+  display:grid;
+  place-items:center;
+  user-select:none;
+  -webkit-user-select:none;
+  opacity:1;
+  transform:scale(1);
+  transition:opacity .42s ease,transform .42s ease;
+}
+.splash-overlay.splash--exit{
+  opacity:0;
+  transform:scale(1.025);
+  pointer-events:none;
+}
+.splash-svg{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  display:block;
+}
+@media(min-width:540px){
+  .splash-svg{
+    width:min(100vw,480px);
+    left:50%;
+    transform:translateX(-50%);
+    -webkit-mask-image:linear-gradient(90deg,transparent,black 10%,black 90%,transparent);
+    mask-image:linear-gradient(90deg,transparent,black 10%,black 90%,transparent);
+  }
+}
+.splash-camera{
+  transform-box:view-box;
+  transform-origin:196px 378px;
+  animation:splash-camera-dive .92s cubic-bezier(.22,1,.36,1) both;
+  will-change:transform,opacity;
+}
+.splash-world-scroll{
+  transform:translate3d(0,0,0);
+  will-change:transform;
+}
+.splash--zoom .splash-world-scroll{
+  animation:splash-arrive-market 1.12s cubic-bezier(.22,1,.36,1) both;
+}
+:is(.splash--cruise,.splash--delivered,.splash--exit) .splash-world-scroll{
+  animation:splash-deliver-ride 2.08s cubic-bezier(.34,0,.2,1) both;
+}
+.splash-headlight-beam{
+  opacity:.78;
+  mix-blend-mode:screen;
+  transform-box:fill-box;
+  transform-origin:left top;
+  transition:opacity .45s ease,transform .45s ease;
+}
+.splash--reveal .splash-headlight-beam{
+  opacity:.52;
+}
+.splash--cruise .splash-headlight-beam{
+  opacity:1;
+  animation:splash-headlight-pulse .52s ease-in-out infinite;
+}
+:is(.splash--delivered,.splash--exit) .splash-headlight-beam{
+  opacity:.52;
+}
+.splash-brake-glow{
+  opacity:.32;
+  transform-box:fill-box;
+  transform-origin:center;
+  transition:opacity .32s ease,transform .32s ease;
+}
+.splash--reveal .splash-brake-glow{
+  opacity:.82;
+  transform:scale(1.18);
+}
+.splash--cruise .splash-brake-glow{
+  opacity:.24;
+  transform:scale(.85);
+}
+:is(.splash--delivered,.splash--exit) .splash-brake-glow{
+  opacity:1;
+  transform:scale(1.38);
+}
+.splash-rider{
+  opacity:1;
+  transform:translate(0,0) scale(1);
+  transform-box:fill-box;
+  transform-origin:center;
+  transition:opacity .28s ease,transform .34s cubic-bezier(.22,1,.36,1);
+}
+.splash--reveal .splash-rider{
+  animation:splash-rider-market-seat 2.08s ease both;
+}
+.splash--cruise .splash-rider{
+  opacity:1;
+  transform:translate(0,0) scale(1);
+}
+:is(.splash--delivered,.splash--exit) .splash-rider{
+  opacity:0;
+  transform:translate(18px,-12px) scale(.94);
+  transition:opacity .26s ease,transform .32s cubic-bezier(.22,1,.36,1);
+}
+.splash-market-glow{
+  opacity:0;
+}
+.splash--reveal .splash-market-glow{
+  animation:splash-market-door-glow 2.08s ease both;
+}
+.splash-market-rider-in,.splash-market-rider-out{
+  opacity:0;
+  transform-box:fill-box;
+  transform-origin:center bottom;
+  pointer-events:none;
+}
+.splash--reveal .splash-market-rider-in{
+  animation:splash-market-walk-in 2.08s ease-in-out both;
+}
+.splash--reveal .splash-market-rider-out{
+  animation:splash-market-walk-out 2.08s ease-in-out both;
+}
+.splash-scooter-bob{
+  transform:translateY(0);
+  will-change:transform;
+}
+.splash-scooter-shadow,.splash-scooter-cast-shadow{
+  transform-box:fill-box;
+  transform-origin:center;
+  transform:scale(1);
+}
+:is(.splash--zoom,.splash--cruise) .splash-scooter-bob{
+  animation:splash-scooter-bob .52s ease-in-out infinite;
+}
+:is(.splash--zoom,.splash--cruise) .splash-scooter-shadow{
+  animation:splash-shadow-bob .52s ease-in-out infinite;
+}
+.splash-route-arrow{
+  opacity:0;
+  transform:translate(-14px,-8px) scale(.86);
+  transform-box:fill-box;
+  transform-origin:center;
+  transition:opacity .35s ease,transform .4s cubic-bezier(.22,1,.36,1);
+}
+.splash--cruise .splash-route-arrow{
+  opacity:1;
+  transform:translate(0,0) scale(1);
+  animation:splash-arrow-pulse .95s ease-in-out infinite .28s;
+}
+:is(.splash--delivered,.splash--exit) .splash-route-arrow{
+  opacity:0;
+  transform:translate(10px,6px) scale(.9);
+}
+.splash-home-glow{
+  opacity:0;
+  transition:opacity .48s ease;
+}
+:is(.splash--delivered,.splash--exit) .splash-home-glow{
+  opacity:1;
+}
+.splash-customer-out{
+  opacity:0;
+  transform:translate(11px,-11px) scale(.86);
+  transform-box:fill-box;
+  transform-origin:center bottom;
+  transition:opacity .38s ease .14s,transform .62s cubic-bezier(.22,1,.36,1) .14s;
+}
+:is(.splash--delivered,.splash--exit) .splash-customer-out{
+  opacity:1;
+  transform:translate(0,0) scale(1);
+}
+.splash-rider-dismount{
+  opacity:0;
+  transform:translate(-26px,16px) scale(.92);
+  transform-box:fill-box;
+  transform-origin:center bottom;
+  transition:opacity .28s ease .1s,transform .58s cubic-bezier(.22,1,.36,1) .1s;
+}
+:is(.splash--delivered,.splash--exit) .splash-rider-dismount{
+  opacity:1;
+  transform:translate(0,0) scale(1);
+}
+.splash-delivery-bag{
+  opacity:0;
+  transform:translate(-24px,13px) scale(.78);
+  transform-box:fill-box;
+  transform-origin:center;
+  transition:opacity .3s ease .26s,transform .56s cubic-bezier(.22,1.18,.36,1) .26s;
+}
+:is(.splash--delivered,.splash--exit) .splash-delivery-bag{
+  opacity:1;
+  transform:translate(0,0) scale(1);
+}
+.splash-delivered-pin{
+  opacity:0;
+  transform:translateY(14px) scale(.35);
+  transform-box:fill-box;
+  transform-origin:center bottom;
+  transition:opacity .32s ease .68s,transform .54s cubic-bezier(.34,1.56,.64,1) .68s;
+}
+:is(.splash--delivered,.splash--exit) .splash-delivered-pin{
+  opacity:1;
+  transform:translateY(0) scale(1);
+}
+.splash--delivered .splash-delivered-halo{
+  transform-box:fill-box;
+  transform-origin:center;
+  animation:splash-pin-halo 1.2s ease-out infinite .55s;
+}
+.splash-brand-veil{
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:0;
+  height:clamp(12.5rem,38%,21rem);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:flex-end;
+  gap:clamp(.5rem,1.8vh,1rem);
+  padding:clamp(2.2rem,5vh,4rem) 1.25rem max(1.15rem,env(safe-area-inset-bottom));
+  background:linear-gradient(
+    to top,
+    rgba(22,17,28,.98) 0%,
+    rgba(25,20,32,.95) 54%,
+    rgba(28,22,36,.78) 74%,
+    rgba(28,22,36,.32) 89%,
+    rgba(28,22,36,0) 100%
+  );
+  opacity:0;
+  transform:translateY(26px);
+  transition:opacity .52s ease,transform .6s cubic-bezier(.22,1,.36,1);
+  pointer-events:none;
+}
+:is(.splash--reveal,.splash--cruise,.splash--delivered,.splash--exit) .splash-brand-veil{
+  opacity:1;
+  transform:translateY(0);
+}
+.splash-brand-lockup{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  text-align:center;
+  gap:.22rem;
+}
+.splash-brand-icon-wrap{
+  width:3.55rem;
+  height:3.55rem;
+  border-radius:1.05rem;
+  background:rgba(255,250,242,.95);
+  box-shadow:0 10px 26px rgba(0,0,0,.42),0 0 0 1px rgba(255,232,179,.32);
+  display:grid;
+  place-items:center;
+  margin-bottom:.25rem;
+  opacity:0;
+  transform:translateY(12px) scale(.92);
+  transition:opacity .44s ease .1s,transform .5s cubic-bezier(.22,1,.36,1) .1s;
+}
+.splash-brand-icon{
+  width:2.75rem;
+  height:2.75rem;
+  object-fit:contain;
+}
+.splash-wordmark{
+  margin:0;
+  font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;
+  font-size:clamp(2.1rem,8vw,2.65rem);
+  font-weight:800;
+  letter-spacing:-.045em;
+  line-height:1;
+  color:#fff8ee;
+  text-shadow:0 4px 18px rgba(0,0,0,.45);
+  opacity:0;
+  transform:translateY(14px);
+  transition:opacity .44s ease .18s,transform .52s cubic-bezier(.22,1,.36,1) .18s;
+}
+.splash-wordmark-dot{
+  color:#3fd092;
+}
+.splash-subtitle{
+  margin:.2rem 0 0;
+  font-size:.72rem;
+  font-weight:750;
+  letter-spacing:.28em;
+  color:#f5cb78;
+  text-indent:.28em;
+  opacity:0;
+  transform:translateY(10px);
+  transition:opacity .42s ease .28s,transform .48s cubic-bezier(.22,1,.36,1) .28s;
+}
+.splash-tagline{
+  margin:.55rem 0 0;
+  font-size:.74rem;
+  font-weight:600;
+  letter-spacing:.03em;
+  color:rgba(245,236,225,.78);
+  opacity:0;
+  transform:translateY(8px);
+  transition:opacity .42s ease .38s,transform .48s ease .38s,color .25s ease;
+}
+.splash--delivered .splash-tagline{
+  color:#58e0a4;
+  font-weight:700;
+}
+:is(.splash--reveal,.splash--cruise,.splash--delivered,.splash--exit) :is(.splash-brand-icon-wrap,.splash-wordmark,.splash-subtitle,.splash-tagline){
+  opacity:1;
+  transform:translateY(0) scale(1);
+}
+@keyframes splash-camera-dive{
+  0%{transform:scale(.68) translate(10px,24px);opacity:.85}
+  22%{opacity:1}
+  100%{transform:scale(1.26) translate(-6px,-18px);opacity:1}
+}
+@keyframes splash-arrive-market{
+  0%{transform:translate3d(var(--splash-arrive-dx),var(--splash-arrive-dy),0)}
+  100%{transform:translate3d(0,0,0)}
+}
+@keyframes splash-rider-market-seat{
+  0%{opacity:1;transform:translate(0,0) scale(1)}
+  10%{opacity:0;transform:translate(16px,-10px) scale(.94)}
+  87%{opacity:0;transform:translate(14px,-9px) scale(.94)}
+  100%{opacity:1;transform:translate(0,0) scale(1)}
+}
+@keyframes splash-market-door-glow{
+  0%,28%{opacity:0}
+  44%,68%{opacity:.95}
+  88%,100%{opacity:0}
+}
+@keyframes splash-market-walk-in{
+  0%,6%{opacity:0;transform:translate(-52px,17px) scale(.95)}
+  14%{opacity:1;transform:translate(-44px,14px) scale(1)}
+  40%{opacity:1;transform:translate(0,0) scale(.94)}
+  49%{opacity:0;transform:translate(10px,-8px) scale(.84)}
+  100%{opacity:0;transform:translate(10px,-8px) scale(.84)}
+}
+@keyframes splash-market-walk-out{
+  0%,50%{opacity:0;transform:translate(10px,-8px) scale(.84)}
+  60%{opacity:1;transform:translate(0,0) scale(.94)}
+  86%{opacity:1;transform:translate(-44px,14px) scale(1)}
+  95%,100%{opacity:0;transform:translate(-54px,18px) scale(.94)}
+}
+@keyframes splash-deliver-ride{
+  0%{transform:translate3d(0,0,0)}
+  100%{transform:translate3d(var(--splash-travel-dx),var(--splash-travel-dy),0)}
+}
+@keyframes splash-scooter-bob{
+  0%,100%{transform:translateY(0)}
+  50%{transform:translateY(-2.4px)}
+}
+@keyframes splash-headlight-pulse{
+  0%,100%{opacity:1;transform:translateY(0)}
+  50%{opacity:.9;transform:translateY(-2.0px)}
+}
+@keyframes splash-shadow-bob{
+  0%,100%{transform:scale(1);opacity:.72}
+  50%{transform:scale(.95);opacity:.58}
+}
+@keyframes splash-arrow-pulse{
+  0%,100%{transform:translate(0,0) scale(1);opacity:.94}
+  50%{transform:translate(7px,4px) scale(1.06);opacity:1}
+}
+@keyframes splash-pin-halo{
+  0%{transform:scale(.9);opacity:.32}
+  100%{transform:scale(1.48);opacity:0}
+}
+@media(prefers-reduced-motion:reduce){
+  .splash-camera,.splash-world-scroll,.splash-rider,.splash-market-glow,.splash-market-rider-in,.splash-market-rider-out,.splash-scooter-bob,.splash-headlight-beam,.splash-scooter-shadow,.splash-route-arrow,.splash-delivered-halo{
+    animation:none!important;
+  }
+  .splash-camera{
+    opacity:1!important;
+    transform:scale(1.26) translate(-6px,-18px)!important;
+  }
+  .splash-world-scroll{
+    transform:translate3d(var(--splash-travel-dx),var(--splash-travel-dy),0)!important;
+  }
+  .splash-rider{
+    opacity:0!important;
+  }
+  .splash-customer-out,.splash-rider-dismount,.splash-home-glow,.splash-delivery-bag,.splash-delivered-pin,.splash-brand-veil,.splash-brand-icon-wrap,.splash-wordmark,.splash-subtitle,.splash-tagline{
+    opacity:1!important;
+    transform:none!important;
+  }
+}
+"#,
 );
 
 /// Compatibility alias for modules referencing `MOBILE_CSS`.
