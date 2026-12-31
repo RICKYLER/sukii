@@ -1,5 +1,12 @@
 use dioxus::prelude::*;
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Process-lifetime guard ensuring the startup splash plays strictly once per cold app launch.
+static SPLASH_PLAYED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_arch = "wasm32")]
+const SPLASH_SESSION_KEY: &str = "suki.splash.shown.v1";
 
 /// Cosine of 30 degrees for true 2:sqrt(3) isometric projection.
 pub(crate) const COS_30: f64 = 0.866_025_403_784_438_6;
@@ -91,6 +98,46 @@ impl SplashPhase {
 /// Keeps the underlying app shell out of keyboard focus and assistive tech while the splash covers it.
 pub(crate) fn shell_should_be_inert(phase: SplashPhase) -> bool {
     phase.is_visible()
+}
+
+/// Pure deterministic rule mapping whether the splash already ran in this app session to its initial phase.
+pub(crate) fn initial_phase_for_launch(already_shown: bool) -> SplashPhase {
+    if already_shown {
+        SplashPhase::Done
+    } else {
+        SplashPhase::AerialZoom
+    }
+}
+
+/// Atomically claims a one-shot launch flag, returning `true` only for the very first caller.
+pub(crate) fn claim_once_flag(flag: &AtomicBool) -> bool {
+    !flag.swap(true, Ordering::AcqRel)
+}
+
+/// Claims the initial splash phase for this app mount.
+///
+/// - On native Android/iOS, plays once per OS process launch (replays only after the app is
+///   closed/removed from recents and reopened fresh).
+/// - On Web (`wasm32`), uses both the in-memory atomic flag and `window.sessionStorage` so page
+///   refreshes (`F5`/`Ctrl+R`) skip the splash while closing and reopening the tab/app plays it once.
+pub(crate) fn claim_initial_phase() -> SplashPhase {
+    let first_in_process = claim_once_flag(&SPLASH_PLAYED);
+    if !first_in_process {
+        return SplashPhase::Done;
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(storage) = web_sys::window().and_then(|w| w.session_storage().ok().flatten()) {
+            let already_shown = matches!(storage.get_item(SPLASH_SESSION_KEY), Ok(Some(_)));
+            if !already_shown {
+                let _ = storage.set_item(SPLASH_SESSION_KEY, "1");
+            }
+            return initial_phase_for_launch(already_shown);
+        }
+    }
+
+    initial_phase_for_launch(false)
 }
 
 /// Pure deterministic transition rule for the splash phase state machine.
@@ -3418,6 +3465,26 @@ mod tests {
         assert!(
             !shell_should_be_inert(SplashPhase::Done),
             "app shell must become interactive once splash reaches Done"
+        );
+    }
+
+    #[test]
+    fn cold_launch_guard_only_plays_splash_on_first_open() {
+        assert_eq!(initial_phase_for_launch(false), SplashPhase::AerialZoom);
+        assert_eq!(initial_phase_for_launch(true), SplashPhase::Done);
+
+        let local_flag = AtomicBool::new(false);
+        assert!(
+            claim_once_flag(&local_flag),
+            "first cold launch must claim the splash"
+        );
+        assert!(
+            !claim_once_flag(&local_flag),
+            "subsequent mounts in the same process must skip the splash"
+        );
+        assert!(
+            !claim_once_flag(&local_flag),
+            "repeated calls must continue skipping the splash"
         );
     }
 

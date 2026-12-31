@@ -1,7 +1,7 @@
 use crate::{
     Api, State,
     api::{Live, delay},
-    now,
+    icons, now,
     resilience::{BusyLease, RetryPanel, user_error_hint},
 };
 use dioxus::prelude::*;
@@ -106,7 +106,11 @@ pub fn LiveMap(order: Order, mut location: Signal<Option<CourierLocation>>) -> E
             }
             crate::map::PureRustMap { pickup, destination, rider: rider_coords }
             div { class: "line", style: "border: 0; padding: 0;",
-                p { class: "map-legend muted", style: "margin: 0;", "🟠 Pickup   🔴 Delivery   🟢 Rider" }
+                div { class: "map-legend-row",
+                    span { class: "map-legend-item", span { class: "map-dot map-dot--pickup" } "Pickup" }
+                    span { class: "map-legend-item", span { class: "map-dot map-dot--dest" } "Delivery" }
+                    span { class: "map-legend-item", span { class: "map-dot map-dot--rider" } "Rider" }
+                }
                 if let Some(estimate) = eta() {
                     span { class: "pill-tag ok tnum", "About {(estimate.duration_seconds + 59) / 60} min · {estimate.distance_meters} m" }
                 }
@@ -202,7 +206,9 @@ fn ReviewForm(
                 p { "Choose a rating" }
                 div { class: "rating-stars", role: "group", aria_label: "Rating for {title}",
                     for n in 1..=5u8 {
-                        button { r#type: "button", class: if n <= rating() { "star selected" } else { "star" }, aria_label: "{n} stars", aria_pressed: rating() == n, disabled: busy(), onclick: move |_| rating.set(n), "★" }
+                        button { r#type: "button", class: if n <= rating() { "star selected" } else { "star" }, aria_label: "{n} stars", aria_pressed: rating() == n, disabled: busy(), onclick: move |_| rating.set(n),
+                            icons::StarIcon { filled: n <= rating() }
+                        }
                     }
                 }
                 div { class: "review-tags", aria_label: "Choose tags",
