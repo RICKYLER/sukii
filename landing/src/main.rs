@@ -4095,19 +4095,31 @@ mod tests {
 
     #[test]
     fn dashboard_access_is_exclusive_to_the_matching_active_role() {
-        let roles = [Role::Admin.as_str(), Role::Vendor.as_str(), Role::Customer.as_str(), Role::Rider.as_str()];
+        let roles = [
+            Role::Admin.as_str(),
+            Role::Vendor.as_str(),
+            Role::Customer.as_str(),
+            Role::Rider.as_str(),
+        ];
         for account_role in roles {
             let session = SessionAccount {
                 account: suki_shared::auth::Account {
-                    id: "role-matrix-user".into(), name: "Role Matrix User".into(),
-                    email: "role-matrix@example.com".into(), phone: "09170000000".into(),
-                    role: account_role.into(), status: "active".into(),
+                    id: "role-matrix-user".into(),
+                    name: "Role Matrix User".into(),
+                    email: "role-matrix@example.com".into(),
+                    phone: "09170000000".into(),
+                    role: account_role.into(),
+                    status: "active".into(),
                 },
-                admin_access: true, approved_at: None,
+                admin_access: true,
+                approved_at: None,
             };
             for dashboard_role in roles {
-                assert_eq!(can_access_dashboard(&session, dashboard_role), account_role == dashboard_role,
-                    "account role {account_role} must not access {dashboard_role} dashboard");
+                assert_eq!(
+                    can_access_dashboard(&session, dashboard_role),
+                    account_role == dashboard_role,
+                    "account role {account_role} must not access {dashboard_role} dashboard"
+                );
             }
         }
     }
@@ -4116,11 +4128,15 @@ mod tests {
     fn admin_dashboard_requires_the_admin_allowlist_flag() {
         let session = SessionAccount {
             account: suki_shared::auth::Account {
-                id: "admin-user".into(), name: "Admin User".into(),
-                email: "admin@example.com".into(), phone: "09170000000".into(),
-                role: Role::Admin.as_str().into(), status: "active".into(),
+                id: "admin-user".into(),
+                name: "Admin User".into(),
+                email: "admin@example.com".into(),
+                phone: "09170000000".into(),
+                role: Role::Admin.as_str().into(),
+                status: "active".into(),
             },
-            admin_access: false, approved_at: None,
+            admin_access: false,
+            approved_at: None,
         };
         assert!(!can_access_dashboard(&session, Role::Admin.as_str()));
         assert!(!is_active_admin(&session));
@@ -4131,15 +4147,25 @@ mod tests {
         for status in ["pending", "pending_approval", "inactive", "suspended"] {
             let session = SessionAccount {
                 account: suki_shared::auth::Account {
-                    id: "unapproved-user".into(), name: "Unapproved User".into(),
-                    email: "unapproved@example.com".into(), phone: "09170000000".into(),
-                    role: Role::Vendor.as_str().into(), status: status.into(),
+                    id: "unapproved-user".into(),
+                    name: "Unapproved User".into(),
+                    email: "unapproved@example.com".into(),
+                    phone: "09170000000".into(),
+                    role: Role::Vendor.as_str().into(),
+                    status: status.into(),
                 },
                 admin_access: false, approved_at: None,
             };
-            for dashboard_role in [Role::Admin.as_str(), Role::Vendor.as_str(), Role::Customer.as_str(), Role::Rider.as_str()] {
-                assert!(!can_access_dashboard(&session, dashboard_role),
-                    "status {status} must not access {dashboard_role} dashboard");
+            for dashboard_role in [
+                Role::Admin.as_str(),
+                Role::Vendor.as_str(),
+                Role::Customer.as_str(),
+                Role::Rider.as_str(),
+            ] {
+                assert!(
+                    !can_access_dashboard(&session, dashboard_role),
+                    "status {status} must not access {dashboard_role} dashboard"
+                );
             }
         }
     }
