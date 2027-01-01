@@ -94,10 +94,10 @@ fn render_approvals_tab(pending: &[PendingApplicant], arrow: &str) -> String {
     let mut cards = String::new();
     for app in pending {
         let uid = escape_html(&app.id);
-        let role_label = if app.role == "vendor" {
-            "Vendor Stall"
+        let (role_label, grant_label) = if app.role == "vendor" {
+            ("Vendor Stall", "Grant vendor access")
         } else {
-            "Delivery Rider"
+            ("Delivery Rider", "Grant rider access")
         };
         let stall_row = match app.stall_name.as_deref().filter(|s| !s.trim().is_empty()) {
             Some(stall) => format!(
@@ -124,7 +124,7 @@ fn render_approvals_tab(pending: &[PendingApplicant], arrow: &str) -> String {
                 </dl>
                 <div class="admin-actions">
                     <form method="post" action="/admin/users/{uid}/approve">
-                        <button type="submit" class="btn btn--primary vendor-btn-sm">Approve account {arrow}</button>
+                        <button type="submit" class="btn btn--primary vendor-btn-sm">{grant_label} {arrow}</button>
                     </form>
                     <form method="post" action="/admin/users/{uid}/reject">
                         <button type="submit" class="btn btn--secondary vendor-btn-sm">Reject</button>
@@ -911,6 +911,57 @@ mod tests {
             admin_access: true,
             approved_at: None,
         }
+    }
+
+    #[test]
+    fn pending_vendor_and_rider_applications_show_explicit_access_controls() {
+        let vendor = PendingApplicant {
+            id: "vendor-pending-1".into(),
+            name: "Vendor Applicant".into(),
+            email: "vendor@example.com".into(),
+            phone: "09171110001".into(),
+            role: "vendor".into(),
+            stall_name: Some("Fresh Market Stall".into()),
+            created_at: 1_700_000_000,
+        };
+        let rider = PendingApplicant {
+            id: "rider-pending-1".into(),
+            name: "Rider Applicant".into(),
+            email: "rider@example.com".into(),
+            phone: "09171110002".into(),
+            role: "courier".into(),
+            stall_name: None,
+            created_at: 1_700_000_001,
+        };
+        let session = admin_session();
+        let html = render_admin_portal(&AdminPortalView {
+            session: &session,
+            tab: "approvals",
+            pending_approvals: &[vendor, rider],
+            pending_payments: &[],
+            orders: &[],
+            selected_order: None,
+            integrity_report: None,
+            users: &[],
+            categories: &[],
+            reports: None,
+            audit_logs: &[],
+            settings: None,
+            user_query: "",
+            notice: None,
+            is_error: false,
+        });
+
+        assert!(html.contains("Pending applications (2)"));
+        assert!(html.contains("Vendor Applicant"));
+        assert!(html.contains("Fresh Market Stall"));
+        assert!(html.contains("Grant vendor access"));
+        assert!(html.contains("/admin/users/vendor-pending-1/approve"));
+        assert!(html.contains("Rider Applicant"));
+        assert!(html.contains("Grant rider access"));
+        assert!(html.contains("/admin/users/rider-pending-1/approve"));
+        assert!(html.contains("/admin/users/vendor-pending-1/reject"));
+        assert!(html.contains("/admin/users/rider-pending-1/reject"));
     }
 
     #[test]
