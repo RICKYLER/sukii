@@ -788,38 +788,52 @@ mod route_tests {
     }
 
     #[test]
-    fn guard_route_enforces_role_permissions() {
+    fn guard_route_enforces_exclusive_dashboard_role_matrix() {
+        let roles = ["admin", "vendor", "customer", "courier"];
+        for role in roles {
+            let user = account(role);
+            let admin_access = role == "admin";
+            let expected = if role == "customer" { Page::Market } else { Page::Dashboard };
+            assert_eq!(
+                guard_route(Page::Dashboard, None, Some(&user), admin_access),
+                (expected, None),
+                "unexpected dashboard routing for role {role}"
+            );
+            for page in [Page::Market, Page::Favorites, Page::Basket] {
+                let expected_page = if role == "customer" { page } else { Page::Dashboard };
+                assert_eq!(
+                    guard_route(page, None, Some(&user), admin_access),
+                    (expected_page, None),
+                    "role {role} must not access customer page {page:?}"
+                );
+            }
+        }
+
         let customer = account("customer");
         let vendor = account("vendor");
         let admin = account("admin");
+        let rider = account("courier");
+        assert_eq!(guard_route(Page::Dashboard, None, None, false), (Page::Account, None));
+        assert_eq!(guard_route(Page::Account, None, Some(&customer), false), (Page::Account, None));
+        assert_eq!(guard_route(Page::Orders, Some("ord-1".into()), Some(&vendor), false), (Page::Dashboard, None));
+        assert_eq!(guard_route(Page::Orders, Some("ord-1".into()), Some(&admin), true), (Page::Orders, Some("ord-1".into())));
+        assert_eq!(guard_route(Page::Orders, Some("ord-2".into()), Some(&rider), false), (Page::Orders, Some("ord-2".into())));
+        assert_eq!(guard_route(Page::Orders, Some("ord-3".into()), Some(&customer), false), (Page::Orders, Some("ord-3".into())));
+        assert_eq!(guard_route(Page::Dashboard, None, Some(&admin), false), (Page::Account, None));
+    }
 
-        assert_eq!(
-            guard_route(Page::Dashboard, None, None, false),
-            (Page::Account, None)
-        );
-        assert_eq!(
-            guard_route(Page::Dashboard, None, Some(&customer), false),
-            (Page::Market, None)
-        );
-        assert_eq!(
-            guard_route(Page::Account, None, Some(&customer), false),
-            (Page::Account, None)
-        );
-        assert_eq!(
-            guard_route(Page::Basket, None, Some(&vendor), false),
-            (Page::Dashboard, None)
-        );
-        assert_eq!(
-            guard_route(Page::Orders, Some("ord-1".into()), Some(&vendor), false),
-            (Page::Dashboard, None)
-        );
-        assert_eq!(
-            guard_route(Page::Orders, Some("ord-1".into()), Some(&admin), true),
-            (Page::Orders, Some("ord-1".into()))
-        );
-        assert_eq!(
-            guard_route(Page::Dashboard, None, Some(&admin), false),
-            (Page::Account, None)
-        );
+    #[test]
+    fn inactive_and_pending_accounts_cannot_open_role_dashboards() {
+        for status in ["inactive", "pending", "pending_approval", "suspended"] {
+            for role in ["admin", "vendor", "courier"] {
+                let mut user = account(role);
+                user.status = status.into();
+                assert_eq!(
+                    guard_route(Page::Dashboard, None, Some(&user), role == "admin"),
+                    (Page::Account, None),
+                    "status {status} role {role} must not open dashboard"
+                );
+            }
+        }
     }
 }
