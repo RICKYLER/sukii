@@ -860,11 +860,12 @@ systemctl is-active suki-api || send_alert "suki-api is down"
 
 ### 15.4 Admin Operational Checks
 
-After deployment and regularly during operations:
+After deployment and regularly on the schedule in [docs/RECURRING_SECURITY_REVIEWS.md](./RECURRING_SECURITY_REVIEWS.md):
 - Review failed payment verifications via `GET /api/admin/payments/pending`.
 - Check the audit log for unexpected actions via `GET /api/admin/audit`.
 - Run the order integrity inspector on suspicious orders via `GET /api/admin/orders/:id/integrity`.
 - Monitor `GET /api/admin/reports` for negative margins (refunds exceeding delivery fees).
+- Run `crates/suki-backend/scripts/security-review-check.sh --strict` with read-only database credentials for non-PII access, settlement, and integrity checks.
 
 ---
 
