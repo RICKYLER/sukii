@@ -621,15 +621,33 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     assert!(!rows.iter().any(|r| r["id"] == customer_id));
     assert!(!rows.iter().any(|r| r["id"] == uid));
     assert_eq!(
-        call(&app, "GET", pending_path, &customer, Value::Null).await.0,
+        call(&app, "GET", pending_path, &customer, Value::Null)
+            .await
+            .0,
         403
     );
     assert_eq!(
-        call(&app, "POST", &format!("/api/admin/users/{vendor_id}/approve"), &customer, Value::Null).await.0,
+        call(
+            &app,
+            "POST",
+            &format!("/api/admin/users/{vendor_id}/approve"),
+            &customer,
+            Value::Null
+        )
+        .await
+        .0,
         403
     );
     assert_eq!(
-        call(&app, "POST", &format!("/api/admin/users/{approved_rider_id}/reject"), &customer, Value::Null).await.0,
+        call(
+            &app,
+            "POST",
+            &format!("/api/admin/users/{approved_rider_id}/reject"),
+            &customer,
+            Value::Null
+        )
+        .await
+        .0,
         403
     );
     assert_eq!(
@@ -681,9 +699,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .unwrap();
     assert_eq!(vendor_status, "active");
     let vendor = login(&app, &vendor_email).await;
-    assert!(
-        ok(&app, "GET", "/api/auth/me", &vendor, Value::Null).await["approved_at"].is_i64()
-    );
+    assert!(ok(&app, "GET", "/api/auth/me", &vendor, Value::Null).await["approved_at"].is_i64());
     let vendor_sessions: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM user_sessions WHERE user_id=?)+(SELECT COUNT(*) FROM sessions WHERE user_id=?)")
         .bind(&vendor_id)
         .bind(&vendor_id)
@@ -841,15 +857,21 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .await
         .unwrap();
     assert_eq!(rejected_sessions, 0);
-    let rejected_audits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.reject' AND entity_id=?")
-        .bind(&uid)
-        .bind(&rejected_id)
-        .fetch_one(&db)
-        .await
-        .unwrap();
+    let rejected_audits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.reject' AND entity_id=?",
+    )
+    .bind(&uid)
+    .bind(&rejected_id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
     assert_eq!(rejected_audits, 1);
-    let rejected_decision: (String, String) = sqlx::query_as("SELECT actor_id,decision FROM onboarding_decisions WHERE user_id=?")
-        .bind(&rejected_id).fetch_one(&db).await.unwrap();
+    let rejected_decision: (String, String) =
+        sqlx::query_as("SELECT actor_id,decision FROM onboarding_decisions WHERE user_id=?")
+            .bind(&rejected_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
     assert_eq!(rejected_decision, (uid.clone(), "rejected".into()));
     assert_eq!(
         call(
