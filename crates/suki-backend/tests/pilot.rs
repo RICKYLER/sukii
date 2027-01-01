@@ -698,8 +698,6 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .await
         .unwrap();
     assert_eq!(vendor_status, "active");
-    let vendor = login(&app, &vendor_email).await;
-    assert!(ok(&app, "GET", "/api/auth/me", &vendor, Value::Null).await["approved_at"].is_i64());
     let vendor_sessions: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM user_sessions WHERE user_id=?)+(SELECT COUNT(*) FROM sessions WHERE user_id=?)")
         .bind(&vendor_id)
         .bind(&vendor_id)
@@ -707,6 +705,8 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .await
         .unwrap();
     assert_eq!(vendor_sessions, 0);
+    let vendor = login(&app, &vendor_email).await;
+    assert!(ok(&app, "GET", "/api/auth/me", &vendor, Value::Null).await["approved_at"].is_i64());
     let vendor_approval_audits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.approve' AND entity_id=?")
         .bind(&uid)
         .bind(&vendor_id)
