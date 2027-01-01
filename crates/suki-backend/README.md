@@ -10,7 +10,7 @@ The API binary is `suki-api`. Its image directory can be configured with `SUKI_I
 
 ## Security and storage
 
-Admin privileges require an active administrator account and an email in the server's comma-separated `ADMIN_EMAILS`. Matching ignores surrounding whitespace and letter case. Set the variable before upgrading: an absent or empty list disables admin access. An unlisted administrator receives HTTP 403 at sign-in and on existing authenticated sessions. An allowlisted email does not grant the admin role. The list is loaded at API startup, so restart each instance after editing it. Keep the list when removing the one-time bootstrap credentials, and include the bootstrap email when creating the first admin.
+Admin privileges require an active administrator account and the single email configured in the server's `ADMIN_EMAILS`. The value may contain exactly one distinct email address; multiple distinct addresses cause API startup to fail. Matching ignores surrounding whitespace and letter case. An absent or empty value disables admin access. An unlisted administrator receives HTTP 403 at sign-in and on existing authenticated sessions. The configured email does not grant the admin role: the account must independently have the `admin` role. The value is loaded at API startup, so restart each instance after editing it. Keep it when removing the one-time bootstrap credentials, and ensure the bootstrap email matches it when creating the first admin.
 
 The client uses the server's `admin_access` flag from `GET /api/auth/me` to show the admin dashboard. The API independently enforces both checks before allowing admin operations.
 

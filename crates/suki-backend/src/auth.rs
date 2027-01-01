@@ -24,15 +24,17 @@ pub struct AdminEmails(std::collections::HashSet<String>);
 
 impl AdminEmails {
     pub fn parse(value: &str) -> std::result::Result<Self, &'static str> {
-        value
+        let addresses = value
             .split(',')
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| {
-                email(s).map_err(|_| "ADMIN_EMAILS must contain comma-separated email addresses")
-            })
-            .collect::<std::result::Result<_, _>>()
-            .map(Self)
+            .map(email)
+            .collect::<std::result::Result<std::collections::HashSet<_>, _>>()
+            .map_err(|_| "ADMIN_EMAILS must contain a valid administrator email address")?;
+        if addresses.len() > 1 {
+            return Err("ADMIN_EMAILS must contain exactly one administrator email address");
+        }
+        Ok(Self(addresses))
     }
 
     fn contains(&self, address: &str) -> bool {
@@ -537,4 +539,40 @@ pub async fn reset_password(
     tx.commit().await?;
 
     Ok(Json(Acknowledged { ok: true }))
+}
+
+#[cfg(test)]
+mod admin_email_tests {
+    use super::AdminEmails;
+
+    #[test]
+    fn empty_admin_allowlist_disables_admin_access() {
+        let allowlist = AdminEmails::parse("").expect("empty allowlist is valid");
+        assert!(allowlist.check("admin", "admin@example.com").is_err());
+        assert!(allowlist.check("customer", "customer@example.com").is_ok());
+    }
+
+    #[test]
+    fn exactly_one_admin_email_is_allowed_case_insensitively() {
+        let allowlist = AdminEmails::parse(" Admin@Example.com ")
+            .expect("one administrator email should be valid");
+        assert!(allowlist.check("admin", "admin@example.com").is_ok());
+        assert!(allowlist.check("admin", "other@example.com").is_err());
+        assert!(allowlist.check("customer", "other@example.com").is_ok());
+    }
+
+    #[test]
+    fn multiple_distinct_admin_emails_are_rejected() {
+        assert!(
+            AdminEmails::parse("first@example.com,second@example.com").is_err(),
+            "multiple administrator identities must fail closed"
+        );
+    }
+
+    #[test]
+    fn duplicate_same_admin_email_does_not_create_another_identity() {
+        let allowlist = AdminEmails::parse("admin@example.com, ADMIN@example.com")
+            .expect("duplicate normalized identity should remain one identity");
+        assert!(allowlist.check("admin", "admin@example.com").is_ok());
+    }
 }

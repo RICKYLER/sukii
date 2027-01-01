@@ -43,6 +43,7 @@ Before a production release, automated tests must cover at least:
 
 - Horizontal access: one customer cannot read or mutate another customer's records by changing an ID.
 - Role boundaries: vendors cannot access unrelated vendors' data; couriers cannot access unassigned orders; customer, vendor, courier, and admin routes enforce their documented permissions.
+- Admin identity boundary: only the single configured administrator email with an active database `admin` role can access the Admin Dashboard or admin APIs; empty/multiple-email configuration fails closed; a non-admin account using the configured email does not gain admin privileges.
 - Alternate access paths: repeat authorization checks for list/detail endpoints, nested resources, media downloads, chat catch-up, WebSockets, exports, and any mobile-specific routes.
 - Write integrity: forged totals, unauthorized status transitions, replayed requests, duplicate payment references, stale assignments, and concurrent updates are rejected safely.
 - Protected data: ciphertext authentication/context checks, missing or incorrect keys, private-media storage failures, and migration/backfill failures fail closed.
