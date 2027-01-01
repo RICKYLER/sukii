@@ -80,6 +80,10 @@ impl RateLimits {
         self.check(format!("admin:{user_id}"), 10)
     }
 
+    pub fn admin_action(&self, user_id: &str) -> Result<()> {
+        self.check(format!("admin_action:{user_id}"), 30)
+    }
+
     pub fn eta(&self, user_id: &str) -> Result<()> {
         self.check(format!("eta:{user_id}"), 2)
     }
@@ -168,17 +172,21 @@ async fn persistent_auth_limit(s: &App, address: std::net::IpAddr) -> Result<()>
     Ok(())
 }
 
+pub(crate) fn is_upload_route(path: &str, method: &Method) -> bool {
+    (path.starts_with("/api/upload/")
+        && matches!(*method, Method::POST | Method::PUT | Method::PATCH))
+        || (path == "/api/vendor/goods" && *method == Method::POST)
+        || (path == "/api/customer/product-requests" && *method == Method::POST)
+        || (path.starts_with("/api/orders/")
+            && path.ends_with("/evidence")
+            && *method == Method::POST)
+}
+
 pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let method = req.method().clone();
     let auth_path = path.starts_with("/api/auth/");
-    let upload_path = (path.starts_with("/api/upload/")
-        && matches!(method, Method::POST | Method::PUT | Method::PATCH))
-        || (path == "/api/vendor/goods" && method == Method::POST)
-        || (path == "/api/customer/product-requests" && method == Method::POST)
-        || (path.starts_with("/api/orders/")
-            && path.ends_with("/evidence")
-            && method == Method::POST);
+    let upload_path = is_upload_route(&path, &method);
     let rider_path = path.starts_with("/api/rider/")
         || (path.starts_with("/api/orders/")
             && path.ends_with("/location")
@@ -240,6 +248,17 @@ pub async fn enforce(State(s): State<App>, mut req: Request, next: Next) -> Resp
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upload_route_classification_avoids_double_charging_handler_limited_routes() {
+        assert!(is_upload_route("/api/vendor/goods", &Method::POST));
+        assert!(!is_upload_route("/api/vendor/goods/42", &Method::PUT));
+        assert!(!is_upload_route(
+            "/api/vendor/goods/42/photos",
+            &Method::POST
+        ));
+        assert!(!is_upload_route("/api/vendor/goods/42", &Method::GET));
+    }
+
     #[test]
     fn applies_global_api_limit_per_peer() {
         let limiter = RateLimits::default();

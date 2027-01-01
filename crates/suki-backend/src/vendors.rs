@@ -56,18 +56,18 @@ pub async fn confirm(
             .fetch_optional(&mut *tx)
             .await?;
     let order_id = order_id.ok_or(ApiError::forbidden())?;
-    sqlx::query("SELECT id FROM orders WHERE id=? FOR UPDATE")
+    let status: String = sqlx::query_scalar("SELECT status FROM orders WHERE id=? FOR UPDATE")
         .bind(&order_id)
         .fetch_one(&mut *tx)
         .await?;
-    let row: Option<(String, i64, String, Option<i64>)> = sqlx::query_as(
-        "SELECT vendor_id,quantity_milli,status,actual_cost_centavos FROM order_items WHERE id=? AND order_id=? FOR UPDATE",
+    let row: Option<(String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT vendor_id,quantity_milli,actual_cost_centavos FROM order_items WHERE id=? AND order_id=? FOR UPDATE",
     )
     .bind(&iid)
     .bind(&order_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let (vendor, quantity, status, actual_cost) = row.ok_or(ApiError::forbidden())?;
+    let (vendor, quantity, actual_cost) = row.ok_or(ApiError::forbidden())?;
     if vendor != u.id {
         return Err(ApiError::forbidden());
     }
@@ -117,7 +117,7 @@ pub async fn confirm(
 }
 pub async fn categories(State(s): State<App>) -> Result<Json<Vec<String>>> {
     Ok(Json(
-        sqlx::query_scalar("SELECT name FROM categories ORDER BY name")
+        sqlx::query_scalar("SELECT name FROM categories ORDER BY name LIMIT 100")
             .fetch_all(&s.db)
             .await?,
     ))
@@ -128,6 +128,7 @@ pub async fn add_category(
     Json(v): Json<Category>,
 ) -> Result<Json<Acknowledged>> {
     u.require(&["admin"])?;
+    s.rate_limits.admin_action(&u.id)?;
     let name = text(&v.name, 2, 80)?;
     let mut tx = s.db.begin().await?;
     sqlx::query("INSERT INTO categories VALUES(?)")

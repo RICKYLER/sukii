@@ -463,7 +463,7 @@ pub async fn upload_product(
     {
         return Err(ApiError::bad("Unexpected upload field"));
     }
-    let bytes = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Avatar).await?;
+    let bytes = sanitize_with_profile(bytes.to_vec(), permit, PhotoProfile::Product).await?;
     let object_id = id();
     let (key, public_url) = store_image(&s, &object_id, bytes).await?;
     let image = format!("{PREFIX}{object_id}.jpg");
