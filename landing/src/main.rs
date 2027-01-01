@@ -1496,7 +1496,7 @@ async fn handle_customer_page(
     else {
         return Redirect::to("/login").into_response();
     };
-    if session.account.role != Role::Customer.as_str() {
+    if !can_access_dashboard(&session, Role::Customer.as_str()) {
         return Redirect::to("/account").into_response();
     }
 
@@ -2133,7 +2133,7 @@ async fn handle_rider_page(
     };
     let mut out = HeaderMap::new();
     append_set_cookies(&mut out, &refreshed_cookies);
-    if session.account.role != Role::Rider.as_str() || session.account.status != "active" {
+    if !can_access_dashboard(&session, Role::Rider.as_str()) {
         out.insert(LOCATION, HeaderValue::from_static("/account"));
         return (StatusCode::SEE_OTHER, out).into_response();
     }
@@ -2681,7 +2681,7 @@ async fn handle_vendor_page(
     };
     let mut out = HeaderMap::new();
     append_set_cookies(&mut out, &refreshed_cookies);
-    if session.account.role != Role::Vendor.as_str() || session.account.status != "active" {
+    if !can_access_dashboard(&session, Role::Vendor.as_str()) {
         out.insert(LOCATION, HeaderValue::from_static("/account"));
         return (StatusCode::SEE_OTHER, out).into_response();
     }
@@ -3317,10 +3317,14 @@ fn admin_redirect_response(mut out: HeaderMap, dest: &str) -> Response {
     (StatusCode::SEE_OTHER, out).into_response()
 }
 
+fn can_access_dashboard(session: &SessionAccount, expected_role: &str) -> bool {
+    session.account.status == "active"
+        && session.account.role == expected_role
+        && (expected_role != Role::Admin.as_str() || session.admin_access)
+}
+
 fn is_active_admin(session: &SessionAccount) -> bool {
-    session.admin_access
-        && session.account.role == Role::Admin.as_str()
-        && session.account.status == "active"
+    can_access_dashboard(session, Role::Admin.as_str())
 }
 
 async fn handle_admin_page(
@@ -4086,6 +4090,43 @@ mod tests {
             client: LandingClient::new(reqwest::Client::new()),
             session_cache: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
             trusted_proxies: HashSet::new(),
+        }
+    }
+
+    #[test]
+    fn dashboard_access_is_exclusive_to_the_matching_active_role() {
+        let roles = [Role::Admin.as_str(), Role::Vendor.as_str(), Role::Customer.as_str(), Role::Rider.as_str()];
+        for account_role in roles {
+            let session = SessionAccount {
+                account: suki_shared::auth::Account {
+                    id: "role-matrix-user".into(), name: "Role Matrix User".into(),
+                    email: "role-matrix@example.com".into(), phone: "09170000000".into(),
+                    role: account_role.into(), status: "active".into(),
+                },
+                admin_access: true, approved_at: None,
+            };
+            for dashboard_role in roles {
+                assert_eq!(can_access_dashboard(&session, dashboard_role), account_role == dashboard_role,
+                    "account role {account_role} must not access {dashboard_role} dashboard");
+            }
+        }
+    }
+
+    #[test]
+    fn pending_and_inactive_accounts_cannot_access_any_dashboard() {
+        for status in ["pending", "pending_approval", "inactive", "suspended"] {
+            let session = SessionAccount {
+                account: suki_shared::auth::Account {
+                    id: "unapproved-user".into(), name: "Unapproved User".into(),
+                    email: "unapproved@example.com".into(), phone: "09170000000".into(),
+                    role: Role::Vendor.as_str().into(), status: status.into(),
+                },
+                admin_access: false, approved_at: None,
+            };
+            for dashboard_role in [Role::Admin.as_str(), Role::Vendor.as_str(), Role::Customer.as_str(), Role::Rider.as_str()] {
+                assert!(!can_access_dashboard(&session, dashboard_role),
+                    "status {status} must not access {dashboard_role} dashboard");
+            }
         }
     }
 
