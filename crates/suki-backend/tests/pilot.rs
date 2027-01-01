@@ -655,34 +655,78 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     let vendor_refresh_hash = suki_api::hash(&id());
     let vendor_access_hash = suki_api::hash(&id());
     sqlx::query("INSERT INTO user_sessions(id,user_id,device_name,refresh_token_hash,expires_at,created_at,last_used_at) VALUES (?,?,?,?,?,?,?)")
-        .bind(&vendor_session_id).bind(&vendor_id).bind("synthetic-vendor-device")
-        .bind(&vendor_refresh_hash).bind(now()+3600).bind(now()).bind(now())
-        .execute(&db).await.unwrap();
+        .bind(&vendor_session_id)
+        .bind(&vendor_id)
+        .bind("synthetic-vendor-device")
+        .bind(&vendor_refresh_hash)
+        .bind(now() + 3600)
+        .bind(now())
+        .bind(now())
+        .execute(&db)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,?)")
-        .bind(&vendor_access_hash).bind(&vendor_id).bind(now()+3600)
-        .execute(&db).await.unwrap();
+        .bind(&vendor_access_hash)
+        .bind(&vendor_id)
+        .bind(now() + 3600)
+        .execute(&db)
+        .await
+        .unwrap();
 
     approve(&app, &admin, &vendor_id).await;
     let vendor_status: String = sqlx::query_scalar("SELECT status FROM users WHERE id=?")
-        .bind(&vendor_id).fetch_one(&db).await.unwrap();
+        .bind(&vendor_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(vendor_status, "active");
     let vendor = login(&app, &vendor_email).await;
-    assert!(ok(&app, "GET", "/api/auth/me", &vendor, Value::Null).await["approved_at"].is_i64());
+    assert!(
+        ok(&app, "GET", "/api/auth/me", &vendor, Value::Null).await["approved_at"].is_i64()
+    );
     let vendor_sessions: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM user_sessions WHERE user_id=?)+(SELECT COUNT(*) FROM sessions WHERE user_id=?)")
-        .bind(&vendor_id).bind(&vendor_id).fetch_one(&db).await.unwrap();
+        .bind(&vendor_id)
+        .bind(&vendor_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(vendor_sessions, 0);
     let vendor_approval_audits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.approve' AND entity_id=?")
-        .bind(&uid).bind(&vendor_id).fetch_one(&db).await.unwrap();
+        .bind(&uid)
+        .bind(&vendor_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(vendor_approval_audits, 1);
-    let vendor_decision: (String, String) = sqlx::query_as("SELECT actor_id,decision FROM onboarding_decisions WHERE user_id=?")
-        .bind(&vendor_id).fetch_one(&db).await.unwrap();
+    let vendor_decision: (String, String) =
+        sqlx::query_as("SELECT actor_id,decision FROM onboarding_decisions WHERE user_id=?")
+            .bind(&vendor_id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
     assert_eq!(vendor_decision, (uid.clone(), "active".into()));
     assert_eq!(
-        call(&app, "POST", &format!("/api/admin/users/{vendor_id}/approve"), &admin, Value::Null).await.0,
+        call(
+            &app,
+            "POST",
+            &format!("/api/admin/users/{vendor_id}/approve"),
+            &admin,
+            Value::Null
+        )
+        .await
+        .0,
         409
     );
     assert_eq!(
-        call(&app, "POST", &format!("/api/admin/users/{vendor_id}/reject"), &admin, Value::Null).await.0,
+        call(
+            &app,
+            "POST",
+            &format!("/api/admin/users/{vendor_id}/reject"),
+            &admin,
+            Value::Null
+        )
+        .await
+        .0,
         409
     );
 
@@ -690,23 +734,47 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     let rider_refresh_hash = suki_api::hash(&id());
     let rider_access_hash = suki_api::hash(&id());
     sqlx::query("INSERT INTO user_sessions(id,user_id,device_name,refresh_token_hash,expires_at,created_at,last_used_at) VALUES (?,?,?,?,?,?,?)")
-        .bind(&rider_session_id).bind(&approved_rider_id).bind("synthetic-rider-device")
-        .bind(&rider_refresh_hash).bind(now()+3600).bind(now()).bind(now())
-        .execute(&db).await.unwrap();
+        .bind(&rider_session_id)
+        .bind(&approved_rider_id)
+        .bind("synthetic-rider-device")
+        .bind(&rider_refresh_hash)
+        .bind(now() + 3600)
+        .bind(now())
+        .bind(now())
+        .execute(&db)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,?)")
-        .bind(&rider_access_hash).bind(&approved_rider_id).bind(now()+3600)
-        .execute(&db).await.unwrap();
+        .bind(&rider_access_hash)
+        .bind(&approved_rider_id)
+        .bind(now() + 3600)
+        .execute(&db)
+        .await
+        .unwrap();
     approve(&app, &admin, &approved_rider_id).await;
     let rider_status: String = sqlx::query_scalar("SELECT status FROM users WHERE id=?")
-        .bind(&approved_rider_id).fetch_one(&db).await.unwrap();
+        .bind(&approved_rider_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(rider_status, "active");
     let approved_rider = login(&app, &approved_rider_email).await;
-    assert!(ok(&app, "GET", "/api/auth/me", &approved_rider, Value::Null).await["approved_at"].is_i64());
+    assert!(
+        ok(&app, "GET", "/api/auth/me", &approved_rider, Value::Null).await["approved_at"].is_i64()
+    );
     let rider_sessions: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM user_sessions WHERE user_id=?)+(SELECT COUNT(*) FROM sessions WHERE user_id=?)")
-        .bind(&approved_rider_id).bind(&approved_rider_id).fetch_one(&db).await.unwrap();
+        .bind(&approved_rider_id)
+        .bind(&approved_rider_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(rider_sessions, 0);
     let rider_approval_audits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.approve' AND entity_id=?")
-        .bind(&uid).bind(&approved_rider_id).fetch_one(&db).await.unwrap();
+        .bind(&uid)
+        .bind(&approved_rider_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(rider_approval_audits, 1);
 
     let (rejected_id, rejected_email) = account(&app, "rider").await;
@@ -735,12 +803,23 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     let rejected_refresh_hash = suki_api::hash(&id());
     let rejected_access_hash = suki_api::hash(&id());
     sqlx::query("INSERT INTO user_sessions(id,user_id,device_name,refresh_token_hash,expires_at,created_at,last_used_at) VALUES (?,?,?,?,?,?,?)")
-        .bind(&rejected_session_id).bind(&rejected_id).bind("synthetic-rejected-rider-device")
-        .bind(&rejected_refresh_hash).bind(now()+3600).bind(now()).bind(now())
-        .execute(&db).await.unwrap();
+        .bind(&rejected_session_id)
+        .bind(&rejected_id)
+        .bind("synthetic-rejected-rider-device")
+        .bind(&rejected_refresh_hash)
+        .bind(now() + 3600)
+        .bind(now())
+        .bind(now())
+        .execute(&db)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,?)")
-        .bind(&rejected_access_hash).bind(&rejected_id).bind(now()+3600)
-        .execute(&db).await.unwrap();
+        .bind(&rejected_access_hash)
+        .bind(&rejected_id)
+        .bind(now() + 3600)
+        .execute(&db)
+        .await
+        .unwrap();
     ok(
         &onboarding,
         "POST",
@@ -750,13 +829,24 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
     )
     .await;
     let rejected_status: String = sqlx::query_scalar("SELECT status FROM users WHERE id=?")
-        .bind(&rejected_id).fetch_one(&db).await.unwrap();
+        .bind(&rejected_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(rejected_status, "rejected");
     let rejected_sessions: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM user_sessions WHERE user_id=?)+(SELECT COUNT(*) FROM sessions WHERE user_id=?)")
-        .bind(&rejected_id).bind(&rejected_id).fetch_one(&db).await.unwrap();
+        .bind(&rejected_id)
+        .bind(&rejected_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(rejected_sessions, 0);
     let rejected_audits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.reject' AND entity_id=?")
-        .bind(&uid).bind(&rejected_id).fetch_one(&db).await.unwrap();
+        .bind(&uid)
+        .bind(&rejected_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(rejected_audits, 1);
     let rejected_decision: (String, String) = sqlx::query_as("SELECT actor_id,decision FROM onboarding_decisions WHERE user_id=?")
         .bind(&rejected_id).fetch_one(&db).await.unwrap();
