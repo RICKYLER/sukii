@@ -793,14 +793,22 @@ mod route_tests {
         for role in roles {
             let user = account(role);
             let admin_access = role == "admin";
-            let expected = if role == "customer" { Page::Market } else { Page::Dashboard };
+            let expected = if role == "customer" {
+                Page::Market
+            } else {
+                Page::Dashboard
+            };
             assert_eq!(
                 guard_route(Page::Dashboard, None, Some(&user), admin_access),
                 (expected, None),
                 "unexpected dashboard routing for role {role}"
             );
             for page in [Page::Market, Page::Favorites, Page::Basket] {
-                let expected_page = if role == "customer" { page } else { Page::Dashboard };
+                let expected_page = if role == "customer" {
+                    page
+                } else {
+                    Page::Dashboard
+                };
                 assert_eq!(
                     guard_route(page, None, Some(&user), admin_access),
                     (expected_page, None),
@@ -813,13 +821,34 @@ mod route_tests {
         let vendor = account("vendor");
         let admin = account("admin");
         let rider = account("courier");
-        assert_eq!(guard_route(Page::Dashboard, None, None, false), (Page::Account, None));
-        assert_eq!(guard_route(Page::Account, None, Some(&customer), false), (Page::Account, None));
-        assert_eq!(guard_route(Page::Orders, Some("ord-1".into()), Some(&vendor), false), (Page::Dashboard, None));
-        assert_eq!(guard_route(Page::Orders, Some("ord-1".into()), Some(&admin), true), (Page::Orders, Some("ord-1".into())));
-        assert_eq!(guard_route(Page::Orders, Some("ord-2".into()), Some(&rider), false), (Page::Orders, Some("ord-2".into())));
-        assert_eq!(guard_route(Page::Orders, Some("ord-3".into()), Some(&customer), false), (Page::Orders, Some("ord-3".into())));
-        assert_eq!(guard_route(Page::Dashboard, None, Some(&admin), false), (Page::Account, None));
+        assert_eq!(
+            guard_route(Page::Dashboard, None, None, false),
+            (Page::Account, None)
+        );
+        assert_eq!(
+            guard_route(Page::Account, None, Some(&customer), false),
+            (Page::Account, None)
+        );
+        assert_eq!(
+            guard_route(Page::Orders, Some("ord-1".into()), Some(&vendor), false),
+            (Page::Dashboard, None)
+        );
+        assert_eq!(
+            guard_route(Page::Orders, Some("ord-1".into()), Some(&admin), true),
+            (Page::Orders, Some("ord-1".into()))
+        );
+        assert_eq!(
+            guard_route(Page::Orders, Some("ord-2".into()), Some(&rider), false),
+            (Page::Orders, Some("ord-2".into()))
+        );
+        assert_eq!(
+            guard_route(Page::Orders, Some("ord-3".into()), Some(&customer), false),
+            (Page::Orders, Some("ord-3".into()))
+        );
+        assert_eq!(
+            guard_route(Page::Dashboard, None, Some(&admin), false),
+            (Page::Account, None)
+        );
     }
 
     #[test]
