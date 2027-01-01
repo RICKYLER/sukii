@@ -1,7 +1,7 @@
 use crate::{
     Api, Page, State,
     api::{Live, delay},
-    now,
+    icons, now,
     resilience::{
         BusyLease, PaymentFailureAction, RetryPanel, classify_payment_failure, user_error_hint,
     },
@@ -115,19 +115,29 @@ pub fn OrderList(messages_only: bool) -> Element {
                                 "Live"
                             }
                         }
-                        button { class: "quiet refresh-link", disabled: loading(), onclick: move |_| refresh_load(false), "Refresh ↻" }
+                        button { class: "quiet refresh-link", disabled: loading(), onclick: move |_| refresh_load(false),
+                            icons::RefreshIcon {}
+                            span { "Refresh" }
+                        }
                     }
                 }
             }
             if messages_only { p { class: "page-description", "Choose an order to open its conversation with the people helping you." } }
             if !signed_in {
-                div { class: "empty state-empty", span { class: "empty-icon", if messages_only { "✉" } else { "▤" } }
+                div { class: "empty state-empty",
+                    span { class: "empty-icon",
+                        if messages_only { icons::ChatBubbleIcon {} } else { icons::ReceiptIcon {} }
+                    }
                     h2 { "Let’s get you signed in" }
                     p { if messages_only { "Your order conversations will appear here." } else { "Sign in to see your orders and follow their progress." } }
                     button { class: "primary", onclick: move |_| crate::navigate(state, crate::Page::Account, None), "Sign in" }
                 }
             } else if loading() && !loaded() {
-                p { class: "empty", role: "status", "Loading orders…" }
+                div { class: "order-cards", role: "status", aria_label: "Loading orders",
+                    for idx in 0..3 {
+                        div { key: "order-skel-{idx}", class: "skeleton-row shimmer" }
+                    }
+                }
             } else if !(error)().is_empty() && !loaded() {
                 RetryPanel {
                     message: error(),
@@ -143,8 +153,18 @@ pub fn OrderList(messages_only: bool) -> Element {
                     }
                 }
                 if !messages_only {
-                    div { class: "search-row order-search", span { class: "search-icon", aria_hidden: "true", "⌕" }
-                        input { r#type: "search", aria_label: "Search orders", placeholder: "Search orders", value: "{search}", oninput: move |e| search.set(e.value()) }
+                    div { class: "search-row order-search",
+                        span { class: "search-icon", aria_hidden: "true", icons::SearchIcon {} }
+                        input { r#type: "search", aria_label: "Search orders", placeholder: "Search by order ID or status…", value: "{search}", oninput: move |e| search.set(e.value()) }
+                        if !search().is_empty() {
+                            button {
+                                r#type: "button",
+                                class: "search-clear",
+                                aria_label: "Clear search",
+                                onclick: move |_| search.set(String::new()),
+                                icons::CloseIcon {}
+                            }
+                        }
                     }
                     div { class: "order-tabs", aria_label: "Filter orders",
                         for (value, title) in [("all", "All"), ("active", "In progress"), ("delivered", "Delivered"), ("canceled", "Canceled")] {
@@ -153,7 +173,10 @@ pub fn OrderList(messages_only: bool) -> Element {
                     }
                 }
                 if visible.is_empty() {
-                    div { class: "empty state-empty", span { class: "empty-icon", if messages_only { "✉" } else { "▤" } }
+                    div { class: "empty state-empty",
+                        span { class: "empty-icon",
+                            if messages_only { icons::ChatBubbleIcon {} } else { icons::ReceiptIcon {} }
+                        }
                         h2 { if messages_only { "No conversations yet" } else { "Nothing here yet" } }
                         p { if messages_only { "When you place an order, you can chat with your market team here." } else { "Your orders will appear here as they make their way to you." } }
                         if !rider && !messages_only { button { class: "primary", onclick: move |_| crate::navigate(state, crate::Page::Market, None), "Explore the market" } }
@@ -161,12 +184,22 @@ pub fn OrderList(messages_only: bool) -> Element {
                 } else {
                     div { class: "order-cards",
                         for order in visible {
-                            button { class: "order-link", key: "{order.id}",
-                                onclick: move |_| crate::navigate(state, (state.page)(), Some(order.id.clone())),
-                                span { class: "order-mark", if messages_only { "✉" } else { "▤" } }
-                                span { class: "order-copy", strong { "Order {short(&order.id)}" } small { "{label(&order.status)}" } }
-                                if !messages_only { strong { class: "order-total", "{peso(order.estimated_total_centavos)}" } }
-                                span { aria_hidden: "true", "›" }
+                            {
+                                let tone = status_tone(&order.status);
+                                rsx! {
+                                    button { class: "order-link", key: "{order.id}",
+                                        onclick: move |_| crate::navigate(state, (state.page)(), Some(order.id.clone())),
+                                        span { class: "order-mark",
+                                            if messages_only { icons::ChatBubbleIcon {} } else { icons::ReceiptIcon {} }
+                                        }
+                                        span { class: "order-copy",
+                                            strong { "Order #{short(&order.id)}" }
+                                            span { class: "status-pill status-pill--{tone}", "{label(&order.status)}" }
+                                        }
+                                        if !messages_only { strong { class: "order-total tnum", "{peso(order.estimated_total_centavos)}" } }
+                                        span { class: "order-chevron", aria_hidden: "true", icons::ChevronRightIcon {} }
+                                    }
+                                }
                             }
                         }
                     }
@@ -453,8 +486,26 @@ pub fn OrderScreen(id: String) -> Element {
                         section { class: "panel",
                             p { class: "eyebrow", "MARKET ORDER" }
                             div { class: "line", style: "border: 0; padding: 0;",
-                                h1 { "Order {short(&data.order.id)}" }
-                                strong { class: "badge", style: "margin: 0;", "{label(&data.order.status)}" }
+                                h1 { "Order #{short(&data.order.id)}" }
+                                span { class: "status-pill status-pill--{status_tone(&data.order.status)}", "{label(&data.order.status)}" }
+                            }
+                            if data.order.status != "canceled" {
+                                div { class: "cust-steps", aria_label: "Delivery progress",
+                                    for (idx, step_name) in ["Placed", "Confirmed", "Shopping", "On the way", "Delivered"].iter().enumerate() {
+                                        div {
+                                            key: "{step_name}",
+                                            class: if data.order.status == "completed" || idx < customer_step_index(&data.order.status) {
+                                                "cust-step is-done"
+                                            } else if idx == customer_step_index(&data.order.status) {
+                                                "cust-step is-current"
+                                            } else {
+                                                "cust-step"
+                                            },
+                                            span { class: "cust-step-bar" }
+                                            small { "{step_name}" }
+                                        }
+                                    }
+                                }
                             }
                             if data.snapshot.is_none() {
                                 p { class: "muted", "{suki_shared::addresses::display_address_text(&data.order.address)}" }
@@ -640,11 +691,13 @@ fn OrderEvidenceUpload(order_id: String) -> Element {
                     textarea { disabled: busy(), maxlength: "500", value: "{caption}", oninput: move |event| caption.set(event.value()) }
                 }
                 label { class: "file-trigger",
-                    span {
+                    span { class: "inline-icon-text",
                         if let Some(ref selected) = photo() {
-                            "✓ {selected.name()} · click to replace"
+                            icons::CheckIcon {}
+                            "{selected.name()} · click to replace"
                         } else {
-                            "↑ Choose evidence photo (JPEG, PNG, WebP · max 5 MiB)"
+                            icons::UploadIcon {}
+                            "Choose evidence photo (JPEG, PNG, WebP · max 5 MiB)"
                         }
                     }
                     input { class: "sr-file-input", r#type: "file", accept: "image/jpeg,image/png,image/webp", disabled: busy(), onchange: move |event| {
@@ -906,7 +959,7 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>, status: Str
                     }
                 }
             }
-            form { onsubmit: move |event| {
+            form { class: "chat-composer", onsubmit: move |event| {
                 event.prevent_default();
                 if text().trim().is_empty() { return; }
                 let Some(lease) = BusyLease::try_enter(busy) else { return; };
@@ -928,8 +981,22 @@ pub(crate) fn Chat(path: String, messages: Signal<Vec<ChatMessage>>, status: Str
                     }
                 });
             },
-                label { "Message" textarea { disabled: busy(), maxlength: "2000", value: "{text}", oninput: move |e| text.set(e.value()) } }
-                button { class: "primary", disabled: busy() || text().trim().is_empty(), if busy() { "Sending…" } else { "Send message" } }
+                textarea {
+                    aria_label: "Message",
+                    placeholder: "Write a message to your market team…",
+                    disabled: busy(),
+                    maxlength: "2000",
+                    rows: "2",
+                    value: "{text}",
+                    oninput: move |e| text.set(e.value()),
+                }
+                button {
+                    class: "primary chat-send-btn",
+                    aria_label: "Send message",
+                    disabled: busy() || text().trim().is_empty(),
+                    icons::SendIcon {}
+                    span { if busy() { "Sending…" } else { "Send" } }
+                }
             }
             if !(error)().is_empty() { p { role: "alert", "{error}" } }
         }
@@ -1346,6 +1413,26 @@ fn rider_step_index(status: &str) -> usize {
     }
 }
 
+pub(crate) fn customer_step_index(status: &str) -> usize {
+    match status {
+        "awaiting_payment" | "payment_verification" => 0,
+        "paid" | "confirmed" => 1,
+        "shopping" | "price_adjustment" | "ready_for_delivery" => 2,
+        "out_for_delivery" => 3,
+        "delivered" | "completed" => 4,
+        _ => 0,
+    }
+}
+
+pub(crate) fn status_tone(status: &str) -> &'static str {
+    match status {
+        "delivered" | "completed" | "out_for_delivery" => "ok",
+        "awaiting_payment" | "payment_verification" | "shopping" | "price_adjustment" => "warn",
+        "canceled" => "bad",
+        _ => "accent",
+    }
+}
+
 fn quantity(milli: i64) -> String {
     if milli % 1000 == 0 {
         (milli / 1000).to_string()
@@ -1368,4 +1455,24 @@ pub(crate) fn davao_date(timestamp: i64) -> String {
                 .unwrap_or_default()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{customer_step_index, status_tone};
+
+    #[test]
+    fn customer_step_index_and_status_tone_cover_order_lifecycle() {
+        assert_eq!(customer_step_index("awaiting_payment"), 0);
+        assert_eq!(customer_step_index("confirmed"), 1);
+        assert_eq!(customer_step_index("shopping"), 2);
+        assert_eq!(customer_step_index("out_for_delivery"), 3);
+        assert_eq!(customer_step_index("delivered"), 4);
+
+        assert_eq!(status_tone("delivered"), "ok");
+        assert_eq!(status_tone("out_for_delivery"), "ok");
+        assert_eq!(status_tone("shopping"), "warn");
+        assert_eq!(status_tone("canceled"), "bad");
+        assert_eq!(status_tone("confirmed"), "accent");
+    }
 }

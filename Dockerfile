@@ -1,5 +1,5 @@
 # Build stage
-FROM rust:1.99.1-slim-bookworm AS builder
+FROM rust:1.100.0-slim-bookworm AS builder
 
 WORKDIR /app
 
@@ -24,6 +24,10 @@ WORKDIR /app
 COPY --from=builder /app/target/release/suki-api /app/suki-api
 
 USER 65532:65532
+
+# Safe loopback default; isolated containers/PaaS behind TLS ingress must explicitly pass
+# BIND_ADDR=0.0.0.0:8080 (or 0.0.0.0:<PORT>) and ALLOW_NON_LOOPBACK_BIND=true at runtime.
+ENV BIND_ADDR=127.0.0.1:8080
 
 EXPOSE 8080
 

@@ -1,5 +1,5 @@
 use crate::{
-    Api, Page, State,
+    Api, Page, State, icons,
     resilience::{BusyLease, user_error_hint},
 };
 use dioxus::core::spawn_forever;
@@ -68,29 +68,44 @@ pub fn AccountScreen() -> Element {
         let shortcuts: Vec<(&'static str, &'static str, &'static str, Page)> = if is_customer {
             vec![
                 (
-                    "✳",
+                    "market",
                     "Browse market",
                     "Explore fresh local finds",
                     Page::Market,
                 ),
-                ("▤", "My orders", "Follow your market finds", Page::Orders),
                 (
-                    "♡",
+                    "orders",
+                    "My orders",
+                    "Follow your market finds",
+                    Page::Orders,
+                ),
+                (
+                    "favorites",
                     "Saved favorites",
                     "Find the things you love",
                     Page::Favorites,
                 ),
-                ("▱", "Your basket", "Review your fresh picks", Page::Basket),
+                (
+                    "basket",
+                    "Your basket",
+                    "Review your fresh picks",
+                    Page::Basket,
+                ),
             ]
         } else if can_dashboard {
             let mut list = vec![(
-                "▦",
+                "dashboard",
                 "Open dashboard",
                 "Manage your live workspace",
                 Page::Dashboard,
             )];
             if !account.has_role(Role::Vendor) {
-                list.push(("▤", "Orders", "Track assigned deliveries", Page::Orders));
+                list.push((
+                    "orders",
+                    "Orders",
+                    "Track assigned deliveries",
+                    Page::Orders,
+                ));
             }
             list
         } else {
@@ -112,7 +127,7 @@ pub fn AccountScreen() -> Element {
                                 if let Some(image) = (avatar)().as_deref().and_then(|path| api.image(path)) {
                                     img { src: "{image}", alt: "Profile photo" }
                                 } else {
-                                    "✳"
+                                    icons::UserIcon {}
                                 }
                             }
                             div { class: "profile-meta",
@@ -121,7 +136,10 @@ pub fn AccountScreen() -> Element {
                                 span { class: "pill-tag ok", "{role_label}" }
                             }
                             label { class: "file-trigger",
-                                span { if busy() { "Uploading photo…" } else { "↑ Change profile photo" } }
+                                span { class: "inline-icon-text",
+                                    icons::UploadIcon {}
+                                    if busy() { "Uploading photo…" } else { "Change profile photo" }
+                                }
                                 input {
                                     class: "sr-file-input",
                                     r#type: "file",
@@ -179,9 +197,17 @@ pub fn AccountScreen() -> Element {
                                         r#type: "button",
                                         class: "shortcut-card",
                                         onclick: move |_| crate::navigate(state, dest, None),
-                                        span { class: "menu-icon", "{icon}" }
+                                        span { class: "menu-icon",
+                                            match icon {
+                                                "market" => rsx! { icons::StorefrontIcon {} },
+                                                "orders" => rsx! { icons::ReceiptIcon {} },
+                                                "favorites" => rsx! { icons::HeartIcon { filled: false } },
+                                                "basket" => rsx! { icons::BasketIcon {} },
+                                                _ => rsx! { icons::GridIcon {} },
+                                            }
+                                        }
                                         span { strong { "{title}" } small { "{subtitle}" } }
-                                        b { "›" }
+                                        span { class: "order-chevron", aria_hidden: "true", icons::ChevronRightIcon {} }
                                     }
                                 }
                             }
@@ -194,6 +220,9 @@ pub fn AccountScreen() -> Element {
     }
     rsx! {
         section { class: "panel auth-panel",
+            div { class: "auth-brand-mark",
+                img { src: asset!("/assets/suki-logo.png"), alt: "" }
+            }
             p { class: "eyebrow", "WELCOME TO SUKI" }
             h1 { if register() { "Create a Suki account" } else { "Sign in to Suki" } }
             p { class: "muted", if register() { "Join local stalls, riders, and Davao shoppers." } else { "Sign in to track orders, saved favorites, and live delivery." } }

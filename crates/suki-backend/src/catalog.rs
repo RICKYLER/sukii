@@ -4,7 +4,7 @@ use axum::extract::{Path, State};
 pub use suki_shared::catalog::{Product, ProductAvailability, ProductInput};
 pub async fn list(State(s): State<App>) -> Result<Json<Vec<Product>>> {
     Ok(Json(
-        sqlx::query_as("SELECT p.*,v.shop_name AS vendor FROM products p JOIN vendor_profiles v ON v.user_id=p.vendor_id JOIN users u ON u.id=p.vendor_id WHERE u.status='active' ORDER BY p.id")
+        sqlx::query_as("SELECT p.*,v.shop_name AS vendor FROM products p JOIN vendor_profiles v ON v.user_id=p.vendor_id JOIN users u ON u.id=p.vendor_id WHERE u.status='active' ORDER BY p.id LIMIT 500")
             .fetch_all(&s.db)
             .await?,
     ))

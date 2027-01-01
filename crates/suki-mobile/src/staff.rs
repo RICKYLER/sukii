@@ -570,12 +570,26 @@ pub fn StaffOrder(
                     RiderDirectory {}
                 }
             }
-            if assigned && data.order.vendor_id.is_some() && !data.order.is_cod() {
+            if show_staff_payment_verification(
+                admin,
+                data.order.vendor_id.as_deref(),
+                data.order.is_cod(),
+            ) {
                 div { class: "rider-op-card",
                     if let Some(number) = &data.order.gcash_number {
                         p { "Verify the transfer against the vendor's GCash number: " strong { "{number}" } }
                     }
                     StaffPayments { order_id: data.order.id.clone(), onsaved: refresh.clone() }
+                }
+            } else if assigned && data.order.vendor_id.is_some() && !data.order.is_cod() {
+                div { class: "rider-op-card",
+                    p {
+                        if data.order.payment_status == "paid" {
+                            "Customer GCash payment has been verified by an administrator."
+                        } else {
+                            "Customer GCash payment is verified by an administrator before pickup and delivery."
+                        }
+                    }
                 }
             }
             if assigned || admin {
@@ -1023,9 +1037,33 @@ pub(crate) fn parse_unit_to_milli(raw: &str) -> Option<i64> {
     whole.checked_mul(1000)?.checked_add(frac)
 }
 
+fn show_staff_payment_verification(is_admin: bool, vendor_id: Option<&str>, is_cod: bool) -> bool {
+    is_admin && vendor_id.is_some() && !is_cod
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_admins_load_staff_payment_verification_panel() {
+        assert!(show_staff_payment_verification(
+            true,
+            Some("vendor-1"),
+            false
+        ));
+        assert!(!show_staff_payment_verification(
+            false,
+            Some("vendor-1"),
+            false
+        ));
+        assert!(!show_staff_payment_verification(
+            true,
+            Some("vendor-1"),
+            true
+        ));
+        assert!(!show_staff_payment_verification(true, None, false));
+    }
 
     #[test]
     fn peso_and_unit_parsers_work_accurately() {

@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: suki-api
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: BIND_ADDR
+        value: "0.0.0.0:10000"
+      - key: ALLOW_NON_LOOPBACK_BIND
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: RUST_LOG
+        value: "suki_api=info,tower_http=info"
+      - key: DATABASE_URL
+        sync: false
+      - key: SUKI_INTEGRITY_KEY
+        sync: false
+      - key: DATA_ENCRYPTION_KEY
+        sync: false
+      - key: SESSION_SIGNING_KEY
+        sync: false
+      - key: APP_ORIGIN
+        sync: false
+      - key: WEB_APP_URL
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET_NAME
+        sync: false
+      - key: R2_PUBLIC_DOMAIN
+        sync: false
+      - key: R2_PRIVATE_BUCKET_NAME
+        sync: false

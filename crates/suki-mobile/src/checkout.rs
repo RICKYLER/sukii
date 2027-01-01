@@ -1,5 +1,5 @@
 use crate::{
-    Api, Page, State, now,
+    Api, Page, State, icons, now,
     resilience::{
         BusyLease, CheckoutFailureAction, RetryPanel, classify_checkout_failure, user_error_hint,
     },
@@ -19,6 +19,27 @@ use suki_shared::{
     pricing::{MAX_QUANTITY_MILLI, cost, permits_goods_subtotal, peso},
 };
 
+const DAVAO_AREAS: [(&str, &str, f64, f64); 7] = [
+    ("poblacion", "Poblacion", 7.0731, 125.6128),
+    ("bajada", "Bajada", 7.0865, 125.6140),
+    ("matina", "Matina", 7.0566, 125.5880),
+    ("maa", "Maa", 7.0850, 125.5810),
+    ("buhangin", "Buhangin", 7.1056, 125.6230),
+    ("lanang", "Lanang", 7.0994, 125.6373),
+    ("toril", "Toril", 7.0186, 125.4975),
+];
+
+pub(crate) fn minimum_progress_pct(subtotal: i64, minimum: i64) -> u8 {
+    if minimum <= 0 {
+        return 100;
+    }
+    if subtotal <= 0 {
+        return 0;
+    }
+    let scaled = (subtotal as i128).saturating_mul(100) / (minimum as i128);
+    scaled.clamp(0, 100) as u8
+}
+
 #[component]
 pub fn Basket() -> Element {
     let api = use_context::<Api>();
@@ -26,6 +47,7 @@ pub fn Basket() -> Element {
     let mut address = use_signal(String::new);
     let mut latitude = use_signal(String::new);
     let mut longitude = use_signal(String::new);
+    let mut selected_area = use_signal(|| Option::<&'static str>::None);
     let mut payment = use_signal(|| PaymentMethod::CashOnDelivery);
     let mut quote = use_signal(|| None::<DeliveryQuote>);
     let mut addresses = use_signal(Vec::<Address>::new);
@@ -97,6 +119,13 @@ pub fn Basket() -> Element {
         && single_vendor
         && valid_weight
         && quoted.as_ref().is_some_and(|q| q.expires_at > now());
+    let active_step = if can_checkout || pending.is_some() {
+        2
+    } else if minimum_met && single_vendor && valid_weight {
+        1
+    } else {
+        0
+    };
     let quote_api = api.clone();
     rsx! {
         section { class: "orders-page",
@@ -106,17 +135,33 @@ pub fn Basket() -> Element {
                     h1 { "Your basket" }
                 }
                 if !lines.is_empty() {
-                    span { class: "pill-tag tnum", "{lines.len()} line(s)" }
+                    span { class: "pill-tag tnum", "{lines.len()} item line(s)" }
                 }
             }
             if lines.is_empty() && pending.is_none() {
                 div { class: "empty state-empty",
-                    span { class: "empty-icon", "▱" }
+                    span { class: "empty-icon", icons::BasketIcon {} }
                     h2 { "Your basket is empty" }
                     p { "Explore fresh produce, seafood, and pantry staples from Davao stalls." }
-                    button { class: "primary", onclick: move |_| crate::navigate(state, Page::Market, None), "Browse the market" }
+                    button { r#type: "button", class: "primary", onclick: move |_| crate::navigate(state, Page::Market, None), "Browse the market" }
                 }
             } else {
+                div { class: "checkout-steps", aria_label: "Checkout steps",
+                    for (idx, step_label) in ["1. Basket", "2. Delivery pin", "3. Confirm"].iter().enumerate() {
+                        div {
+                            key: "{step_label}",
+                            class: if idx < active_step {
+                                "checkout-step is-done"
+                            } else if idx == active_step {
+                                "checkout-step is-current"
+                            } else {
+                                "checkout-step"
+                            },
+                            span { class: "checkout-step-bar" }
+                            small { "{step_label}" }
+                        }
+                    }
+                }
                 div { class: "checkout-grid",
                     div { style: "display: grid; gap: 1rem;",
                         section { class: "panel",
@@ -134,20 +179,43 @@ pub fn Basket() -> Element {
                                 strong { class: "tnum", "{peso(subtotal)}" }
                             }
                             if let Some(settings) = settings {
-                                p { class: "muted", style: "font-size: .84rem; margin-top: .35rem;",
-                                    "Minimum goods order: {peso(settings.minimum_centavos)}. Delivery fee is calculated separately."
+                                {
+                                    let pct = minimum_progress_pct(subtotal, settings.minimum_centavos);
+                                    let remaining = settings.minimum_centavos.saturating_sub(subtotal);
+                                    rsx! {
+                                        div { class: "min-progress",
+                                            div { class: "min-progress-head",
+                                                if minimum_met {
+                                                    span { class: "min-progress-ok",
+                                                        icons::CheckIcon {}
+                                                        "Minimum goods order met ({peso(settings.minimum_centavos)})"
+                                                    }
+                                                } else {
+                                                    span { class: "muted",
+                                                        "Add "
+                                                        strong { class: "tnum", "{peso(remaining)}" }
+                                                        " more to reach {peso(settings.minimum_centavos)} minimum"
+                                                    }
+                                                }
+                                                small { class: "tnum muted", "{pct}%" }
+                                            }
+                                            div { class: "min-progress-track",
+                                                span {
+                                                    class: if minimum_met { "min-progress-fill is-ok" } else { "min-progress-fill" },
+                                                    style: "width: {pct}%;",
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             if !lines.is_empty() {
-                                div { class: "actions", style: "margin-top: .65rem;",
-                                    span { class: if minimum_met { "pill-tag ok" } else { "pill-tag warn" },
-                                        if minimum_met { "✓ Minimum met" } else { "Below minimum" }
-                                    }
+                                div { class: "actions", style: "margin-top: .75rem;",
                                     span { class: if single_vendor { "pill-tag ok" } else { "pill-tag bad" },
-                                        if single_vendor { "✓ Single stall" } else { "Multiple stalls selected" }
+                                        if single_vendor { "Single stall ready" } else { "Multiple stalls selected" }
                                     }
                                     span { class: if valid_weight { "pill-tag ok" } else { "pill-tag bad" },
-                                        if valid_weight { "✓ Weight within 100 kg" } else { "Invalid basket weight" }
+                                        if valid_weight { "Within 100 kg limit" } else { "Invalid basket weight" }
                                     }
                                 }
                                 if weight_grams.is_none() {
@@ -167,7 +235,7 @@ pub fn Basket() -> Element {
                                 p { class: "eyebrow", "READY TO ORDER?" }
                                 h2 { "Sign in to check out" }
                                 p { class: "muted", "Save delivery addresses, get live quotes, and track your rider." }
-                                button { class: "primary", style: "width: 100%;", onclick: move |_| crate::navigate(state, Page::Account, None), "Sign in to check out" }
+                                button { r#type: "button", class: "primary", style: "width: 100%;", onclick: move |_| crate::navigate(state, Page::Account, None), "Sign in to check out" }
                             }
                         } else if !customer {
                             section { class: "panel", p { "Checkout is available to customer accounts." } }
@@ -219,49 +287,51 @@ pub fn Basket() -> Element {
                                                             address.set(suki_shared::addresses::display_address_text(&saved.address));
                                                             latitude.set(saved.lat.to_string());
                                                             longitude.set(saved.lng.to_string());
+                                                            selected_area.set(None);
                                                             quote.set(None);
                                                         }
                                                     },
-                                                        option { value: "", "Choose an address" }
+                                                        option { value: "", "Choose a saved address" }
                                                         for saved in addresses.read().iter() {
                                                             option { key: "{saved.id}", value: "{saved.id}", "{suki_shared::addresses::display_address_text(&saved.label)}" }
                                                         }
                                                     }
                                                 }
                                             }
-                                            label { "Davao area preset"
-                                                select {
-                                                    onchange: move |event| {
-                                                        let coords = match event.value().as_str() {
-                                                            "poblacion" => Some((7.0731, 125.6128)),
-                                                            "bajada" => Some((7.0865, 125.6140)),
-                                                            "matina" => Some((7.0566, 125.5880)),
-                                                            "maa" => Some((7.0850, 125.5810)),
-                                                            "buhangin" => Some((7.1056, 125.6230)),
-                                                            "lanang" => Some((7.0994, 125.6373)),
-                                                            "toril" => Some((7.0186, 125.4975)),
-                                                            _ => None,
-                                                        };
-                                                        if let Some((lat, lng)) = coords {
-                                                            latitude.set(format!("{lat:.5}"));
-                                                            longitude.set(format!("{lng:.5}"));
-                                                            quote.set(None);
+                                            div { class: "area-picker",
+                                                label { "Davao area quick-pin" }
+                                                div { class: "area-chips", role: "group", aria_label: "Davao area quick-pin",
+                                                    for (key, name, area_lat, area_lng) in DAVAO_AREAS {
+                                                        button {
+                                                            key: "{key}",
+                                                            r#type: "button",
+                                                            class: if selected_area() == Some(key) { "area-chip is-selected" } else { "area-chip" },
+                                                            aria_pressed: selected_area() == Some(key),
+                                                            disabled: !allow_edit,
+                                                            onclick: move |_| {
+                                                                selected_area.set(Some(key));
+                                                                latitude.set(format!("{area_lat:.5}"));
+                                                                longitude.set(format!("{area_lng:.5}"));
+                                                                quote.set(None);
+                                                            },
+                                                            "{name}"
                                                         }
-                                                    },
-                                                    option { value: "", "Choose a Davao area to center map" }
-                                                    option { value: "poblacion", "Poblacion (Downtown Davao)" }
-                                                    option { value: "bajada", "Bajada / J.P. Laurel Ave" }
-                                                    option { value: "matina", "Matina Crossing & Aplaya" }
-                                                    option { value: "maa", "Maa / Diversion Road" }
-                                                    option { value: "buhangin", "Buhangin / Indangan" }
-                                                    option { value: "lanang", "Lanang / Sasa" }
-                                                    option { value: "toril", "Toril Poblacion" }
+                                                    }
                                                 }
                                             }
-                                            label { "Delivery address" input { required: true, minlength: "10", maxlength: "500", placeholder: "Street, barangay, landmark", value: "{address}", oninput: move |e| { address.set(e.value()); quote.set(None); } } }
+                                            label { "Delivery address"
+                                                input {
+                                                    required: true,
+                                                    minlength: "10",
+                                                    maxlength: "500",
+                                                    placeholder: "Street, barangay, nearest landmark",
+                                                    value: "{address}",
+                                                    oninput: move |e| { address.set(e.value()); quote.set(None); },
+                                                }
+                                            }
                                             div { class: "field-pair",
-                                                label { "Latitude" input { required: true, inputmode: "decimal", placeholder: "7.0644", value: "{latitude}", oninput: move |e| { latitude.set(e.value()); quote.set(None); } } }
-                                                label { "Longitude" input { required: true, inputmode: "decimal", placeholder: "125.6078", value: "{longitude}", oninput: move |e| { longitude.set(e.value()); quote.set(None); } } }
+                                                label { "Latitude" input { required: true, inputmode: "decimal", placeholder: "7.0644", value: "{latitude}", oninput: move |e| { latitude.set(e.value()); selected_area.set(None); quote.set(None); } } }
+                                                label { "Longitude" input { required: true, inputmode: "decimal", placeholder: "125.6078", value: "{longitude}", oninput: move |e| { longitude.set(e.value()); selected_area.set(None); quote.set(None); } } }
                                             }
                                             if let (Ok(plat), Ok(plng)) = (latitude().parse::<f64>(), longitude().parse::<f64>()) {
                                                 if plat.is_finite() && plng.is_finite() {
@@ -270,34 +340,47 @@ pub fn Basket() -> Element {
                                                         destination: (plat, plng),
                                                         rider: None,
                                                     }
-                                                    p { class: "map-legend", "🟠 Bankerohan Pickup   🔴 Your Delivery Pin" }
+                                                    div { class: "map-legend-row",
+                                                        span { class: "map-legend-item", span { class: "map-dot map-dot--pickup" } "Bankerohan Pickup" }
+                                                        span { class: "map-legend-item", span { class: "map-dot map-dot--dest" } "Your Delivery Pin" }
+                                                    }
                                                 }
                                             }
                                             button { r#type: "submit", style: "width: 100%;", disabled: !single_vendor || !valid_weight || has_changes, "Get Bankerohan delivery quote" }
                                         }
                                     }
-                                    div { style: "margin-top: .9rem; display: grid; gap: .45rem;",
+                                    div { style: "margin-top: .95rem; display: grid; gap: .5rem;",
                                         label { "Payment method" }
-                                        div { class: "segmented-tabs", role: "group", aria_label: "Payment method",
+                                        div { class: "pay-cards", role: "group", aria_label: "Payment method",
                                             button {
                                                 r#type: "button",
+                                                class: if payment() == PaymentMethod::CashOnDelivery { "pay-card is-selected" } else { "pay-card" },
                                                 disabled: !allow_edit,
                                                 aria_pressed: payment() == PaymentMethod::CashOnDelivery,
                                                 onclick: move |_| payment.set(PaymentMethod::CashOnDelivery),
-                                                "Cash on delivery"
+                                                span { class: "pay-card-icon", icons::CashIcon {} }
+                                                span { class: "pay-card-copy",
+                                                    strong { "Cash on delivery" }
+                                                    small { "Pay rider at doorstep" }
+                                                }
                                             }
                                             button {
                                                 r#type: "button",
+                                                class: if payment() == PaymentMethod::Gcash { "pay-card is-selected" } else { "pay-card" },
                                                 disabled: !allow_edit,
                                                 aria_pressed: payment() == PaymentMethod::Gcash,
                                                 onclick: move |_| payment.set(PaymentMethod::Gcash),
-                                                "GCash transfer"
+                                                span { class: "pay-card-icon", icons::PhonePayIcon {} }
+                                                span { class: "pay-card-copy",
+                                                    strong { "GCash transfer" }
+                                                    small { "Submit reference after order" }
+                                                }
                                             }
                                         }
                                     }
-                                    p { class: "muted", style: "font-size: .8rem; margin-top: .65rem;", "Delivery: ₱85.00 minimum · ₱7.00/km · ₱5.00/kg." }
+                                    p { class: "muted", style: "font-size: .78rem; margin-top: .65rem;", "Delivery rates: ₱85.00 minimum · ₱7.00/km · ₱5.00/kg." }
                                     if let Some(q) = &quoted {
-                                        div { style: "margin: .65rem 0;",
+                                        div { class: "quote-card",
                                             div { class: "line", span { "Road distance" } strong { class: "tnum", "{q.distance_meters} m" } }
                                             div { class: "line", span { "Delivery fee" } strong { class: "tnum", "{peso(q.delivery_fee_centavos)}" } }
                                             if let Some(total) = subtotal.checked_add(q.delivery_fee_centavos) {
@@ -314,7 +397,7 @@ pub fn Basket() -> Element {
                                     }
                                 }
                                 if !(error)().is_empty() { p { role: "alert", "{error}" } }
-                                button { class: "primary", style: "width: 100%; margin-top: .5rem;", disabled: busy() || (pending.is_none() && !can_checkout),
+                                button { r#type: "button", class: "primary", style: "width: 100%; margin-top: .5rem;", disabled: busy() || (pending.is_none() && !can_checkout),
                                     onclick: move |_| {
                                         let request = if let Some(existing) = (state.pending)() {
                                             existing
@@ -410,35 +493,72 @@ pub fn Basket() -> Element {
 
 #[component]
 fn BasketRow(line: BasketLine, editable: bool) -> Element {
+    let api = use_context::<Api>();
     let mut state = use_context::<State>();
     let catalog = state.catalog.read();
     let product = catalog.iter().find(|p| p.id == line.product_id);
     let name = product.map_or("Unavailable product", |p| &p.name);
     let unit = product.map_or("", |p| &p.unit);
+    let photo = product.and_then(|p| api.product_image(p));
     let new_price = product
         .filter(|p| p.available && p.price_centavos != line.price_centavos)
         .map(|p| p.price_centavos);
     let id = line.product_id;
+    let units = line.quantity_milli / 1000;
     let amount = cost(line.price_centavos, line.quantity_milli);
     rsx! {
         div { class: "basket-row",
-            div { class: "line", strong { "{name}" }
-                if let Some(amount) = amount {
-                    strong { "{peso(amount)}" }
-                } else {
-                    strong { role: "alert", "Invalid amount" }
+            div { class: "basket-row-main",
+                div { class: "basket-thumb",
+                    if let Some(photo) = photo {
+                        img { src: "{photo}", alt: "", loading: "lazy" }
+                    } else {
+                        icons::ProductPlaceholderArt {}
+                    }
                 }
-            }
-            div { class: "line",
-                span { "{line.quantity_milli / 1000} {unit} · {peso(line.price_centavos)} each" }
-                div { class: "actions",
-                    button { disabled: !editable || line.quantity_milli <= 1000, aria_label: "Decrease {name} quantity", onclick: move |_| quantity(&mut state, id, -1000), "−" }
-                    button { disabled: !editable || line.quantity_milli >= MAX_QUANTITY_MILLI, aria_label: "Increase {name} quantity", onclick: move |_| quantity(&mut state, id, 1000), "+" }
-                    button { disabled: !editable, class: "quiet", onclick: move |_| state.basket.write().retain(|v| v.product_id != id), "Remove" }
+                div { class: "basket-row-body",
+                    div { class: "line", style: "padding: 0;",
+                        strong { "{name}" }
+                        if let Some(amount) = amount {
+                            strong { class: "tnum", "{peso(amount)}" }
+                        } else {
+                            strong { role: "alert", "Invalid amount" }
+                        }
+                    }
+                    div { class: "line", style: "padding: .35rem 0 0;",
+                        small { class: "muted tnum", "{peso(line.price_centavos)} / {unit}" }
+                        div { class: "basket-row-controls",
+                            div { class: "qty-stepper", role: "group", aria_label: "{name} quantity",
+                                button {
+                                    r#type: "button",
+                                    disabled: !editable || line.quantity_milli <= 1000,
+                                    aria_label: "Decrease {name} quantity",
+                                    onclick: move |_| quantity(&mut state, id, -1000),
+                                    icons::MinusIcon {}
+                                }
+                                span { class: "tnum", "{units}" }
+                                button {
+                                    r#type: "button",
+                                    disabled: !editable || line.quantity_milli >= MAX_QUANTITY_MILLI,
+                                    aria_label: "Increase {name} quantity",
+                                    onclick: move |_| quantity(&mut state, id, 1000),
+                                    icons::PlusIcon {}
+                                }
+                            }
+                            button {
+                                r#type: "button",
+                                disabled: !editable,
+                                class: "quiet icon-remove",
+                                aria_label: "Remove {name}",
+                                onclick: move |_| state.basket.write().retain(|v| v.product_id != id),
+                                icons::TrashIcon {}
+                            }
+                        }
+                    }
                 }
             }
             if let Some(new_price) = new_price {
-                button { disabled: !editable,
+                button { r#type: "button", disabled: !editable,
                     onclick: move |_| {
                         if let Some(v) = state.basket.write().iter_mut().find(|v| v.product_id == id) {
                             v.price_centavos = new_price;
@@ -458,5 +578,20 @@ fn quantity(state: &mut State, id: i64, delta: i64) {
         && let Some(next) = item.quantity_milli.checked_add(delta)
     {
         item.quantity_milli = next.clamp(1000, MAX_QUANTITY_MILLI);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimum_progress_pct_handles_boundaries_cleanly() {
+        assert_eq!(minimum_progress_pct(0, 25_000), 0);
+        assert_eq!(minimum_progress_pct(-500, 25_000), 0);
+        assert_eq!(minimum_progress_pct(12_500, 25_000), 50);
+        assert_eq!(minimum_progress_pct(25_000, 25_000), 100);
+        assert_eq!(minimum_progress_pct(90_000, 25_000), 100);
+        assert_eq!(minimum_progress_pct(1_000, 0), 100);
     }
 }

@@ -2,11 +2,13 @@ mod account;
 mod api;
 mod checkout;
 mod gps;
+mod icons;
 mod map;
 mod market;
 mod orders;
 mod resilience;
 mod rider;
+mod splash;
 mod staff;
 mod styles;
 mod tracking;
@@ -260,6 +262,10 @@ fn main() {
 fn App() -> Element {
     let api = use_hook(Api::new);
     let mut restoring = use_signal(|| true);
+    let initial_splash = use_hook(splash::claim_initial_phase);
+    let mut splash_phase = use_signal(move || initial_splash);
+    let mut splash_skipped = use_signal(|| false);
+    let mut splash_slow = use_signal(|| false);
     let initial_path = use_hook(initial_browser_path);
     let (initial_page, initial_order) = parse_path(&initial_path);
     let mut state = State {
@@ -326,6 +332,32 @@ fn App() -> Element {
             }
             restoring.set(false);
             refresh_catalog(&api, state).await;
+        }
+    });
+    use_future(move || async move {
+        if initial_splash == splash::SplashPhase::Done {
+            return;
+        }
+        let mut elapsed_ms: u32 = 0;
+        loop {
+            let is_restoring = *restoring.peek();
+            let skipped = *splash_skipped.peek();
+            let next =
+                splash::phase_for_elapsed(elapsed_ms, is_restoring, skipped, splash::MIN_HOLD_MS);
+            if *splash_phase.peek() != next {
+                splash_phase.set(next);
+            }
+            let slow = splash::show_slow_network_hint(elapsed_ms, is_restoring);
+            if *splash_slow.peek() != slow {
+                splash_slow.set(slow);
+            }
+            if next == splash::SplashPhase::Exiting {
+                api::delay(splash::EXIT_FADE_MS).await;
+                splash_phase.set(splash::SplashPhase::Done);
+                break;
+            }
+            api::delay(splash::PHASE_TICK_MS).await;
+            elapsed_ms = elapsed_ms.saturating_add(splash::PHASE_TICK_MS);
         }
     });
     #[cfg(target_arch = "wasm32")]
@@ -418,12 +450,26 @@ fn App() -> Element {
             });
         }
     });
-    if restoring() {
-        return rsx! { main { role: "status", "Opening Suki…" } };
-    }
+    let is_restoring = restoring();
+    let current_splash = splash_phase();
+    let splash_blocks_shell = splash::shell_should_be_inert(current_splash);
     let page = (state.page)();
     let active = (state.active_order)();
-    let basket_count = state.basket.read().len();
+    let title = if is_restoring {
+        "Suki Davao"
+    } else {
+        page_title(page, active.as_deref())
+    };
+    let basket_lines = state.basket.read();
+    let basket_count = basket_lines.len();
+    let basket_subtotal = basket_lines.iter().try_fold(0_i64, |acc, line| {
+        acc.checked_add(suki_shared::pricing::cost(
+            line.price_centavos,
+            line.quantity_milli,
+        )?)
+    });
+    drop(basket_lines);
+    let favorites_count = state.favorites.read().len();
     let account = (state.account)();
     let customer = account.as_ref().is_none_or(|a| a.has_role(Role::Customer));
     let admin_access = (state.admin_access)();
@@ -444,12 +490,30 @@ fn App() -> Element {
     } else {
         "app-shell"
     };
-    let title = page_title(page, active.as_deref());
     rsx! {
         document::Title { "{title}" }
         document::Link { rel: "icon", r#type: "image/png", href: asset!("/assets/suki-icon.png") }
         style { {styles::STYLESHEET} }
-        div { class: "{shell_cls}",
+        if current_splash.is_visible() {
+            splash::SplashScreen {
+                phase: current_splash,
+                restoring: is_restoring,
+                slow_network: is_restoring && splash_slow(),
+                onskip: move |_| {
+                    if !*restoring.peek() {
+                        splash_skipped.set(true);
+                    }
+                },
+            }
+        }
+        if is_restoring && !current_splash.is_visible() {
+            main { class: "restore-quiet", role: "status", "Loading Suki…" }
+        }
+        if !is_restoring {
+        div {
+            class: "{shell_cls}",
+            inert: splash_blocks_shell.then_some(""),
+            aria_hidden: splash_blocks_shell.then_some("true"),
         header {
             button {
                 r#type: "button",
@@ -458,22 +522,43 @@ fn App() -> Element {
                 onclick: move |_| navigate_home(state),
                 img { class: "brand-logo", src: asset!("/assets/suki-logo.png"), alt: "Suki" }
                 if is_rider_session {
-                    small { "SUKI DISPATCH · RIDER" }
+                    span { class: "brand-copy",
+                        strong { "Suki" }
+                        small { "SUKI DISPATCH · RIDER" }
+                    }
                 } else if is_vendor_session {
-                    small { "SUKI STALL · VENDOR" }
+                    span { class: "brand-copy",
+                        strong { "Suki" }
+                        small { "SUKI STALL · VENDOR" }
+                    }
                 } else {
-                    small { "YOUR DAVAO MARKET" }
+                    span { class: "brand-copy",
+                        strong { "Suki" span { class: "brand-dot", "." } }
+                        small { "BANKEROHAN · DAVAO" }
+                    }
                 }
             }
             div { class: "header-actions",
+                if account.is_some() && (state.live_connected)() {
+                    span { class: "live-pill", title: "Live updates connected",
+                        span { class: "live-dot" }
+                        "Live"
+                    }
+                }
                 if customer {
                     button {
                         r#type: "button",
-                        class: "basket-shortcut",
+                        class: if basket_count > 0 { "basket-shortcut has-items" } else { "basket-shortcut" },
                         aria_label: "Open basket, {basket_count} items",
                         aria_current: (page == Page::Basket).then_some("page"),
                         onclick: move |_| navigate(state, Page::Basket, None),
-                        svg { view_box: "0 0 24 24", path { d: "M4 9h16l-1 11H5L4 9zM8 9V7a4 4 0 0 1 8 0v2" } } " Basket" if basket_count > 0 { b { "{basket_count}" } }
+                        icons::BasketIcon {}
+                        if let Some(sub) = basket_subtotal.filter(|_| basket_count > 0) {
+                            span { class: "tnum", "{suki_shared::pricing::peso(sub)}" }
+                        } else {
+                            span { "Basket" }
+                        }
+                        if basket_count > 0 { b { "{basket_count}" } }
                     }
                 } else {
                     button { r#type: "button", class: "quiet", onclick: move |_| navigate(state, Page::Account, None), "Account" }
@@ -562,7 +647,11 @@ fn App() -> Element {
                     svg { view_box: "0 0 24 24", path { d: "M3 10h18M5 10v10h14V10M4 10l2-6h12l2 6M9 20v-6h6v6" } } span { "Market" }
                 }
                 button { aria_current: if page == Page::Favorites { "page" }, onclick: move |_| navigate(state, Page::Favorites, None),
-                    svg { view_box: "0 0 24 24", path { d: "M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.65-7 10-7 10z" } } span { "Favorites" }
+                    span { class: "nav-icon-wrap",
+                        svg { view_box: "0 0 24 24", path { d: "M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.65-7 10-7 10z" } }
+                        if favorites_count > 0 { span { class: "nav-dot", aria_hidden: "true" } }
+                    }
+                    span { "Favorites" }
                 }
             } else if dashboard {
                 button { aria_current: if page == Page::Dashboard { "page" }, onclick: move |_| navigate(state, Page::Dashboard, None),
@@ -580,6 +669,7 @@ fn App() -> Element {
             button { aria_current: if page == Page::Account { "page" }, onclick: move |_| navigate(state, Page::Account, None),
                 svg { view_box: "0 0 24 24", path { d: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0" } } span { "Account" }
             }
+        }
         }
         }
     }
