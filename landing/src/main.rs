@@ -4154,7 +4154,8 @@ mod tests {
                     role: Role::Vendor.as_str().into(),
                     status: status.into(),
                 },
-                admin_access: false, approved_at: None,
+                admin_access: false,
+                approved_at: None,
             };
             for dashboard_role in [
                 Role::Admin.as_str(),
