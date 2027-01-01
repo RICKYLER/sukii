@@ -774,10 +774,6 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .await
         .unwrap();
     assert_eq!(rider_status, "active");
-    let approved_rider = login(&app, &approved_rider_email).await;
-    assert!(
-        ok(&app, "GET", "/api/auth/me", &approved_rider, Value::Null).await["approved_at"].is_i64()
-    );
     let rider_sessions: i64 = sqlx::query_scalar("SELECT (SELECT COUNT(*) FROM user_sessions WHERE user_id=?)+(SELECT COUNT(*) FROM sessions WHERE user_id=?)")
         .bind(&approved_rider_id)
         .bind(&approved_rider_id)
@@ -785,6 +781,10 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .await
         .unwrap();
     assert_eq!(rider_sessions, 0);
+    let approved_rider = login(&app, &approved_rider_email).await;
+    assert!(
+        ok(&app, "GET", "/api/auth/me", &approved_rider, Value::Null).await["approved_at"].is_i64()
+    );
     let rider_approval_audits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.approve' AND entity_id=?")
         .bind(&uid)
         .bind(&approved_rider_id)
