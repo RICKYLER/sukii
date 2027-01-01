@@ -352,7 +352,6 @@ async fn seed_legacy(
 }
 
 #[tokio::test]
-#[ignore = "requires TEST_DATABASE_URL pointing at a dedicated MariaDB database"]
 async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL required");
     let db = sqlx::MySqlPool::connect(&url).await.unwrap();
