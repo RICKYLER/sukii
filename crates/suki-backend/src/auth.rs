@@ -541,7 +541,6 @@ pub async fn reset_password(
     Ok(Json(Acknowledged { ok: true }))
 }
 
-
 #[cfg(test)]
 mod admin_email_tests {
     use super::AdminEmails;
