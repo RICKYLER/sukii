@@ -27,7 +27,7 @@ jobs:
     env:
       SUKI_API_URL: https://suki.example.invalid
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
       - name: Install pinned Rust toolchain
         run: rustup show
       - name: Add Android target
@@ -71,7 +71,7 @@ jobs:
           cp "${apks[0]}" dist/suki-unsigned.apk
           sha256sum dist/suki-unsigned.apk > dist/SHA256SUMS
       - name: Upload unsigned APK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: suki-android-unsigned-${{ github.sha }}
           path: dist/
