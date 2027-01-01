@@ -857,14 +857,12 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         .await
         .unwrap();
     assert_eq!(rejected_sessions, 0);
-    let rejected_audits: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.reject' AND entity_id=?",
-    )
-    .bind(&uid)
-    .bind(&rejected_id)
-    .fetch_one(&db)
-    .await
-    .unwrap();
+    let rejected_audits: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE actor_id=? AND action='user.reject' AND entity_id=?")
+        .bind(&uid)
+        .bind(&rejected_id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
     assert_eq!(rejected_audits, 1);
     let rejected_decision: (String, String) =
         sqlx::query_as("SELECT actor_id,decision FROM onboarding_decisions WHERE user_id=?")
