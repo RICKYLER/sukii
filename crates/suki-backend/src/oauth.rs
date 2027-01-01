@@ -15,6 +15,7 @@ use suki_shared::auth::{AccountStatus, Role};
 const OAUTH_STATE_COOKIE: &str = "suki_oauth_state";
 const OAUTH_STATE_TTL_SECS: i64 = 600;
 const OAUTH_AAD_ID: &str = "google_v1";
+const GOOGLE_OAUTH_SCOPES: &str = "openid email profile";
 
 #[derive(Clone)]
 pub struct GoogleOAuthConfig {
@@ -142,8 +143,9 @@ pub async fn google_start(State(s): State<App>) -> Result<Response> {
     );
 
     let auth_url = format!(
-        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope=openid%20email%20profile&state={}&code_challenge={}&code_challenge_method=S256&prompt=select_account",
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&code_challenge={}&code_challenge_method=S256&prompt=select_account",
         url_encode(&cfg.client_id),
+        url_encode(GOOGLE_OAUTH_SCOPES),
         url_encode(&cfg.redirect_uri),
         url_encode(&csrf_state),
         url_encode(&challenge),
@@ -386,5 +388,18 @@ mod tests {
         assert!(!challenge.contains('+'));
         assert!(!challenge.contains('/'));
         assert_eq!(challenge.len(), 43);
+    }
+}
+
+
+#[cfg(test)]
+mod scope_tests {
+    use super::GOOGLE_OAUTH_SCOPES;
+
+    #[test]
+    fn google_sign_in_requests_identity_scopes_only() {
+        assert_eq!(GOOGLE_OAUTH_SCOPES, "openid email profile");
+        assert!(!GOOGLE_OAUTH_SCOPES.to_ascii_lowercase().contains("gmail"));
+        assert!(!GOOGLE_OAUTH_SCOPES.contains("mail.google.com"));
     }
 }
