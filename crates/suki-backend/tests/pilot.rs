@@ -458,7 +458,7 @@ async fn full_order_and_authorization() -> Result<(), Box<dyn std::error::Error 
         db: db.clone(),
         rate_limits: Default::default(),
         admin_emails: suki_api::auth::AdminEmails::parse(&format!(
-            "  {}  , second@test.invalid",
+            "  {}  ",
             admin_email.to_uppercase()
         ))
         .unwrap(),
