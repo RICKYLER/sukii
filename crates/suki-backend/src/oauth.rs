@@ -391,7 +391,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod scope_tests {
     use super::GOOGLE_OAUTH_SCOPES;
