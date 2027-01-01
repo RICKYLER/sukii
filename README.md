@@ -23,8 +23,6 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-For contribution requirements and database-backed integration testing, see [CONTRIBUTING.md](CONTRIBUTING.md).
-
 Suki has separate customer, vendor, rider, and admin dashboards. Vendors build the catalog by uploading product photos and setting prices, weights, and availability. Customers choose direct GCash or cash on delivery. Orders from a single stall have private chat between the customer, vendor, and assigned rider. Checkout requires a Google Routes key.
 
 Android and iOS remember the account in platform secure storage, and web sessions use HttpOnly cookies. Favorites and baskets remain in memory.
