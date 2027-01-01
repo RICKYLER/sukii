@@ -4113,6 +4113,20 @@ mod tests {
     }
 
     #[test]
+    fn admin_dashboard_requires_the_admin_allowlist_flag() {
+        let session = SessionAccount {
+            account: suki_shared::auth::Account {
+                id: "admin-user".into(), name: "Admin User".into(),
+                email: "admin@example.com".into(), phone: "09170000000".into(),
+                role: Role::Admin.as_str().into(), status: "active".into(),
+            },
+            admin_access: false, approved_at: None,
+        };
+        assert!(!can_access_dashboard(&session, Role::Admin.as_str()));
+        assert!(!is_active_admin(&session));
+    }
+
+    #[test]
     fn pending_and_inactive_accounts_cannot_access_any_dashboard() {
         for status in ["pending", "pending_approval", "inactive", "suspended"] {
             let session = SessionAccount {
